@@ -1,0 +1,17 @@
+{
+  "name": "@ai-room/desktop",
+  "private": true,
+  "version": "0.5.0",
+  "description": "AI ROOM V0.5 Cross-Platform Desktop Shell (macOS Apple Silicon & Windows x64)",
+  "type": "module",
+  "main": "./main.mjs",
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron .",
+    "check": "node --check main.mjs && node --check preload.cjs"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "electron": "^35.2.0"
+  }
+}

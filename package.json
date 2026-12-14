@@ -1,55 +1,41 @@
 {
-  "name": "airoom",
-  "version": "0.1.0-beta.5",
+  "name": "ai-room",
   "private": true,
-  "description": "本地多成员 AI 工作台",
-  "main": "dist/main.mjs",
   "type": "module",
-  "scripts": {
-    "dev": "node scripts/dev.mjs",
-    "build": "node scripts/build.mjs",
-    "start": "node scripts/launch.mjs",
-    "typecheck": "tsc --noEmit",
-    "test": "node scripts/build-job.mjs && node --import tsx --test tests/*.test.ts",
-    "verify": "node scripts/verify.mjs",
-    "package": "npm run build && electron-builder --win nsis portable --config electron-builder.json",
-    "package:green": "node scripts/build.mjs && electron-builder --win --dir --config electron-builder.json && node scripts/package-green.mjs",
-    "package:signed": "node scripts/package-signed.mjs",
-    "package:green:signed": "node scripts/package-signed.mjs --green",
-    "postpackage": "node scripts/package-handoff.mjs",
-    "deploy": "node scripts/deploy-runtime.mjs",
-    "package:mac": "node scripts/prepare-mac-runtime.mjs && npm run build && electron-builder --mac --arm64 --config electron-builder.mac.json",
-    "test:mac": "node --import tsx --test tests/mac-beta.test.ts",
-    "test:reply": "node --import tsx --test tests/reply-timeout.test.ts",
-    "test:api": "node --import tsx --test tests/api-connections.test.ts"
+  "version": "0.1.0",
+  "packageManager": "pnpm@11.25.0",
+  "engines": {
+    "node": ">=24"
   },
-  "dependencies": {
-    "7zip-bin": "5.2.0",
-    "lucide-react": "1.51.0",
-    "npm": "12.1.0",
-    "react": "19.3.0",
-    "react-dom": "19.3.0",
-    "undici": "8.11.2"
+  "scripts": {
+    "build:studio": "node scripts/build-studio.mjs",
+    "prepare": "node scripts/build-studio.mjs",
+    "check": "turbo run check",
+    "check:repo": "tsc -p tsconfig.json",
+    "test": "node --test \"tests/contract/*.test.ts\" \"packages/runners/__tests__/*.test.ts\"",
+    "smoke:office": "node scripts/build-studio.mjs && node scripts/smoke-office.mjs",
+    "r01:live": "node scripts/r01-live.ts",
+    "daemon": "node apps/cli/src/index.ts daemon start",
+    "cli": "node apps/cli/src/index.ts",
+    "desktop": "node scripts/build-studio.mjs && npm --prefix apps/desktop run start",
+    "release:local": "node scripts/release-local.mjs"
   },
   "devDependencies": {
-    "@anthropic-ai/claude-code": "2.1.288",
-    "@deepseek-ai/dsh": "0.2.0-rc.2",
-    "@openai/codex": "0.160.0",
-    "@playwright/test": "1.63.0",
-    "@types/node": "26.6.4",
-    "@types/react": "19.3.0",
-    "@types/react-dom": "19.3.0",
-    "electron": "44.5.1",
-    "electron-builder": "26.15.3",
-    "esbuild": "0.28.2",
-    "tsx": "4.23.15",
-    "typescript": "7.0.2",
-    "vite": "8.3.2"
+    "@types/node": "24.19.4",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "esbuild": "^0.28.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "turbo": "2.11.14",
+    "typescript": "5.9.3"
   },
-  "allowScripts": {
-    "@anthropic-ai/claude-code@2.1.288": true,
-    "esbuild@0.28.2": true,
-    "electron@44.5.1": true,
-    "electron-winstaller@5.4.0": true
+  "dependencies": {
+    "@ai-room/broker": "workspace:*",
+    "@ai-room/contracts": "workspace:*",
+    "@ai-room/runners": "workspace:*",
+    "@ai-room/runtime": "workspace:*",
+    "@ai-room/storage": "workspace:*",
+    "@ai-room/tools": "workspace:*"
   }
 }

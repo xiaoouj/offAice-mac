@@ -1,0 +1,17 @@
+{
+  "name": "@ai-room/runtime",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "check": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@ai-room/contracts": "workspace:*",
+    "@ai-room/broker": "workspace:*",
+    "@ai-room/storage": "workspace:*",
+    "@ai-room/runners": "workspace:*",
+    "@ai-room/tools": "workspace:*"
+  }
+}

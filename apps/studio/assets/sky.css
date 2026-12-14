@@ -1,0 +1,389 @@
+/* AI ROOM — daylight surfaces. The character and the scene are separate layers. */
+:root {
+  --bg:#f5f8ff; --side:#f8faff; --panel:white; --panel2:#f2f6ff;
+  --text:#192948; --muted:#596b8b; --dim:#7485a3; --rule:#e1e8f5; --rule-strong:#cddaf1;
+  --green:#415ed0; --blue:#486df4; --hover:#eaf0ff; --accent-soft:#eaf0ff;
+  --accent-grad:linear-gradient(117deg,#396ee9,#665ae8);
+  --shadow-air:0 6px 24px #3556920c,0 2px 5px #233c7404;
+  --glow:0 8px 27px #4a6bcc24;
+  --glass:#ffffffdf;
+  --cycle:cubic-bezier(.21,.8,.26,1);
+  accent-color:var(--green);
+}
+.shell {background:linear-gradient(155deg,#f8fbff 8%,#f3f7ff 57%,#f4f3ff)}
+.main-shell::before,.chat-shell.is-empty::after {display:none}
+.sidebar {padding-inline:13px;background:linear-gradient(174deg,#fff 4%,#f7faff 60%,#edf2fe);border-color:var(--rule);backdrop-filter:none}
+.sky-brand {display:flex;align-items:center;gap:9px;font:780 19px/1.1 -apple-system,BlinkMacSystemFont,sans-serif;letter-spacing:1.2px;color:#1b315b;margin:4px 9px 19px}
+.sky-brand svg {width:33px;height:33px;color:var(--blue);filter:drop-shadow(0 3px 5px #4d76f42b)}
+.segmented {padding:4px;border-radius:14px;background:#eaf0fb;gap:3px}
+.segmented .segment {min-height:36px;border-radius:10px;font-weight:550;color:#586a8a}
+.segmented .segment[aria-pressed=true] {background:white;color:#3257c1;box-shadow:0 2px 6px #25406f17}
+.segment em,.rail-count {background:#ed8156;color:white}
+button {transition:background-color .16s,color .16s,border-color .16s,box-shadow .2s,transform .18s var(--cycle)}
+:is(button,a,summary,input,textarea,select):focus-visible {outline-color:var(--blue);outline-offset:2px}
+.solo-new,.btn.primary,.primary.btn,.send-circle:not(:disabled,.stop) {background:var(--accent-grad);color:#fff;border-color:transparent;box-shadow:0 5px 12px #405ed726}
+.sidebar .solo-new {height:41px;padding-inline:14px;margin:13px 0 10px;border-radius:12px;font-weight:600;border:0}
+.sidebar .solo-new small {color:#eef3ff;letter-spacing:.06em}
+.solo-new:hover,.btn.primary:hover:not(:disabled),.send-circle.start:hover:not(:disabled) {background:linear-gradient(115deg,#255fe2,#594ad9);box-shadow:0 6px 18px #395bcb3b;transform:translateY(-1px)}
+.side-scroll {padding-top:5px}
+.side-label,.session-group h3 {font-weight:650;color:var(--dim);letter-spacing:.04em}
+.session-row,.side-item,.wb-tree-row {border-radius:10px}
+.session-row:hover,.side-item:hover,.wb-tree-row:hover,.session-row.active,.side-item.active,.wb-tree-row.active {background:#eaf0ff;box-shadow:none;color:#27499e}
+.session-row.active:before,.side-item.active:before {background:var(--blue)}
+.session-row .session-title {color:inherit;font-weight:490}
+.side-bottom {border-top:1px solid var(--rule);padding:10px 0 0;gap:2px}
+.side-bottom .icon-button {flex:1;gap:6px;width:auto;font-size:13px;color:#475c82;border-radius:9px}
+.side-bottom .icon-button:hover,.side-bottom .icon-button.active {background:#e3ebff;color:var(--green)}
+.side-bottom .side-version {font-size:0;order:3;padding:0 6px}
+.runtime-dot.on {background:#19b48d;box-shadow:0 0 0 4px #09ba8d18}
+.main-shell .topbar {height:55px;flex-basis:55px;padding-inline:23px;align-items:center;background:#ffffffbd;border-bottom:1px solid var(--rule);grid-template-columns:minmax(0,1fr) auto auto}
+.topbar .crumbs {color:#6b7f9f;font-size:13px}
+.topbar .crumbs strong {font-size:14px;color:var(--text)}
+.title-center {color:var(--dim)}
+.title-right {display:flex;justify-content:flex-end}
+.topbar .flight-trigger {display:flex;align-items:center;gap:8px;padding:6px 11px;border-radius:20px;background:#f5f8ff;border:1px solid #dce6fa;font-weight:550;font-size:12px;color:#3f5e9e;white-space:nowrap}
+.topbar .flight-trigger:hover {background:white;border-color:#98aff9;box-shadow:var(--shadow-air)}
+.flight-trigger span {color:#247063}
+.flight-trigger em {font-style:normal;color:#b65424}
+.signal {display:flex;gap:2px;align-items:center;height:16px}
+.signal b {width:2.5px;height:6px;background:var(--blue);border-radius:4px}
+.signal b:nth-child(2) {height:13px;animation-delay:-.5s}
+.signal b:nth-child(3) {height:9px;animation-delay:-.24s}
+.signal.busy b {animation-name:sky-bars;animation-duration:.85s;animation-iteration-count:infinite;animation-direction:alternate}
+@keyframes sky-bars {to {transform:scaleY(.45)}}
+.main-shell:has(.work-home) .topbar {background:transparent;border:0}
+.main-shell:has(.work-home) {background:linear-gradient(to bottom,#eff6ff 0%,#f6f9ff 78%,#f3f6ff)}
+#main {container-type:inline-size;container-name:studio}
+.chat-shell.work-home {padding:clamp(12px,4vh,44px) clamp(22px,5%,72px) 32px;position:relative;overflow:auto}
+.work-start {position:relative;width:min(100%,928px);margin:0 auto auto;padding:0 0 14px}
+.work-start .sky-hero {position:relative;display:flex;align-items:center;isolation:isolate;overflow:hidden;margin:0;
+  border-radius:26px 26px 0 0;height:clamp(212px,29vh,306px);padding:0 4.8% 18px;
+  background:linear-gradient(92deg,#f2f8fff5,#eaf2ff87 36%,transparent 60%),url('./skyline.png') center 40%/cover;
+  box-shadow:inset 0 1px 0 #fff8,0 7px 26px #7297dd12}
+.sky-greeting {z-index:1;max-width:61%}
+.sky-greeting h1 {font-size:clamp(26px,3.8cqw,42px);letter-spacing:-.045em;color:#192f5c;line-height:1.25;margin:12px 0 17px;font-weight:730;text-shadow:0 2px 12px #fff8}
+.sky-byline {display:flex;gap:7px;align-items:center;letter-spacing:.18em;font-size:11px;color:#405fba;font-weight:730}
+.sky-byline .icon {width:16px;height:16px;fill:#89aaff}
+.sky-role {display:inline-flex;align-items:center;gap:8px;padding:7px 11px 7px 14px;background:#ffffffc9;box-shadow:0 2px 9px #3663bb0d;border:1px solid #fff;border-radius:20px;font-size:13px;color:#4d6080}
+.sky-role strong {font-size:14px;color:#2c477d}
+.sky-role i {width:1px;height:12px;background:var(--rule-strong)}
+.sky-role .icon {width:13px;height:13px}
+.sky-role:hover {background:white;transform:translateX(3px)}
+.sky-art {position:absolute;bottom:0;right:4%;height:98%;width:42%;display:grid;align-items:end;justify-items:center;border:0;padding:0;background:transparent}
+.sky-art img {height:100%;max-width:100%;min-height:0;object-fit:contain;object-position:center bottom;filter:drop-shadow(0 5px 12px #374c9c26);transform-origin:center bottom;transition:transform .55s var(--cycle)}
+.sky-art:hover img {transform:scale(1.045) translateY(-1%)}
+.sky-star {pointer-events:none;position:absolute;width:19px;aspect-ratio:1;left:57%;top:22%;background:white;clip-path:polygon(50% 0,60% 40%,100% 50%,60% 60%,50% 100%,40% 60%,0 50%,40% 40%);animation:sky-star 4s ease-in-out infinite}
+.sky-star:nth-last-child(2) {left:91%;top:44%;width:28px;animation-delay:-1.6s}
+.sky-star:last-child {left:53%;top:65%;width:12px;animation-delay:-2.9s}
+@keyframes sky-star {0%,100%{opacity:.3;transform:scale(.55)}50%{opacity:1;transform:scale(1) rotate(45deg)}}
+.work-home .chat-dock.centered {margin:-21px 0 0;position:relative;background:none;z-index:2}
+.work-home .work-mode {background:#fff;position:relative;z-index:3;padding:12px 16px 29px;border-radius:18px 18px 0 0;margin:-20px 0 0}
+.work-start>.btn.accent {position:relative;z-index:3;margin:0 0 31px 10px}
+.chat-composer,.room-composer {border:1px solid #d5dff3;border-radius:20px;box-shadow:0 3px 6px #385b9c06,0 12px 36px #3157a511;background:white}
+.work-home .chat-composer {width:100%;border-color:#d0ddf4;border-radius:21px;box-shadow:0 10px 30px #4462a316,0 2px 7px #1a447005}
+.work-home .chat-composer textarea {font-size:16px;padding:21px 21px 9px;min-height:clamp(80px,11vh,108px)}
+.chat-composer:focus-within,.room-composer:focus-within {border-color:#8da9f7;box-shadow:0 0 0 3px #6489ff19,0 10px 24px #4665b817}
+.chat-composer-bar {padding:7px 12px 11px 14px;gap:8px}
+.chat-composer textarea::placeholder {color:#7c8ba5}
+.chat-composer .tool-btn,.chat-composer .perm-switch {border-radius:10px;color:#465b7e}
+.chat-composer .tool-btn.model {color:#3153b1;background:#f1f5ff}
+.chat-composer .tool-btn:hover,.chat-composer .perm-switch:hover {background:var(--hover)}
+.send-circle:disabled {color:#7790cb;background:#eaf0ff}
+.send-circle.stop {background:#b94156;color:#fff}
+.work-shortcuts {margin:16px 0 0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px}
+.work-shortcuts button {padding:13px 14px;background:#ffffffda;border-radius:14px;border-color:var(--rule);gap:10px;color:#2e446c;font-size:14px;font-weight:575;box-shadow:var(--shadow-air)}
+.work-shortcuts button:hover {background:white;border-color:#bccffa;transform:translateY(-2px)}
+.work-shortcuts .icon:first-child {background:#eaf0ff;color:#496eee;padding:7px;width:32px;height:32px;border-radius:10px;stroke-width:1.85}
+.work-shortcuts button:nth-child(2) .icon:first-child {background:#fff0de;color:#b66a26}
+.work-shortcuts button:nth-child(3) .icon:first-child {background:#ede9ff;color:#7456cc}
+.work-shortcuts .icon:last-child {color:#8191b6;margin-left:auto}
+.sky-lower {margin-top:25px;display:flex;gap:22px;align-items:stretch}
+.sky-lower>section {margin:0;min-width:0;flex:1;border-radius:17px;border:1px solid var(--rule);background:#ffffffc9;padding:16px 18px;box-shadow:var(--shadow-air)}
+.sky-lower .sky-board:not(:only-child) {flex:0 0 35%;order:2}
+.sky-lower h3,.work-recent h3 {margin:0 0 9px;font-weight:635;display:flex;gap:8px;align-items:center;color:var(--text);font-size:14px}
+.sky-lower h3 .icon {color:var(--blue);width:17px;height:17px}
+.work-recent button {padding:6px 3px;gap:10px;font-size:13px}
+.work-recent .avatar {width:26px;height:26px}
+.work-recent button small {font-variant-numeric:tabular-nums}
+.flight-meters {display:flex;gap:10px}
+.flight-meters button {flex:1;display:flex;align-items:center;padding:13px 15px;gap:10px;min-width:0;background:#f4f7ff;color:#425989;border-radius:11px;border:1px solid transparent;font-size:13px}
+.flight-meters button i {display:grid;place-items:center;color:var(--blue)}
+.flight-meters button[data-id=needs] i {color:#ca712f}
+.flight-meters button[data-id=finished] i {color:#08977e}
+.flight-meters button strong {margin-left:auto;font-size:21px;font-weight:640;font-variant-numeric:tabular-nums;color:var(--text)}
+.sky-board:not(:only-child) .flight-meters {flex-direction:column;gap:5px}
+.sky-board:not(:only-child) .flight-meters button {padding:6px 10px}
+.sky-board:not(:only-child) .flight-meters strong {font-size:17px}
+.flight-meters button:hover,.flight-panel button[aria-pressed=true] {border-color:#adbef2;background:#edf3ff}
+.flight-list {max-height:48vh;overflow:auto;margin-top:14px;min-height:90px}
+.flight-list button {display:flex;align-items:center;text-align:left;width:100%;gap:12px;border-radius:11px;background:transparent;padding:12px 9px;color:var(--text)}
+.flight-list button:hover {background:var(--hover)}
+.flight-list .avatar {width:36px;height:36px;border-radius:12px}
+.flight-list button>span:nth-child(2) {display:grid;gap:4px;flex:1;min-width:0}
+.flight-list :is(strong,small) {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.flight-list small,.flight-list em {font-size:12px;font-style:normal;color:var(--muted)}
+.flight-list em {flex:none}
+.flight-panel[data-filter=needs] .flight-list em {color:#b05227}
+/* Conversation and live usage */
+#main:has(.chat-stream) {background:linear-gradient(#f6f9ff 0,#fff 168px)}
+.chat-shell .msg-row.user .msg-bubble,.room-msg.user .room-msg-bubble {
+  color:#24375c;background:linear-gradient(120deg,#e9f1ff,#eeecff);border:1px solid #dbe5fe;box-shadow:none;border-radius:19px 19px 5px 19px}
+.room-msg.user .room-msg-bubble :is(a,code) {color:#3347a1}
+.msg-meta img,.room-msg.bot .avatar {border-radius:12px;border:1px solid white;box-shadow:0 0 0 1px #dce6fe,0 3px 8px #1a477917}
+.msg-meta strong {color:#334e87}
+.msg-text.md {line-height:1.8;color:#263751}
+.msg-text.md :is(h1,h2,h3) {color:#1c325e;letter-spacing:-.02em}
+.msg-text.md blockquote {border-color:#7191f3;background:#f3f7ff;padding:9px 14px;border-radius:0 10px 10px 0}
+.msg-text.md th {background:#edf3ff}
+.msg-text.md :not(pre)>code {color:#354fa6;background:#eff4ff;border-radius:5px}
+.run-status {color:#4d6ec7}
+.spinner {border-color:#caddfd;border-top-color:#416cf5}
+.chat-shell .telemetry-strip {width:min(100%,820px);margin:0 auto 8px;justify-content:flex-start}
+.orbit-strip {padding:4px 9px 4px 7px;display:flex;align-items:center;gap:15px;font-variant-numeric:tabular-nums;border-radius:14px;color:var(--muted);background:#f6f9ff;border:1px solid var(--rule)}
+.orbit-strip:hover,.orbit-strip[aria-expanded=true] {background:#edf3ff;border-color:#c6d6fc}
+.orbit-gauge {--meter:#476ff4;display:inline-flex;align-items:center;gap:6px;text-align:left;font-size:11px;color:#5b7095;line-height:1.3;white-space:nowrap}
+.orbit-gauge[data-gauge=budget] {--meter:#189b95}
+.orbit-gauge.warn {--meter:#dc7227}
+.orbit-gauge strong {font-size:13px;font-weight:665;color:#233859;display:block}
+.orbit-gauge.warn strong {color:#af5017}
+.orbit-gauge svg {width:30px;height:30px;transform:rotate(-90deg);fill:none;stroke:color-mix(in srgb,var(--meter) 16%,white);stroke-width:4.5px}
+.orbit-gauge .orbit-fill {stroke:var(--meter);stroke-linecap:round;transition:stroke-dashoffset .48s var(--cycle)}
+.orbit-strip .icon {width:14px;height:14px}
+.orbit-rate,.orbit-cache {display:inline-flex;align-items:center;gap:5px;font-size:12px;white-space:nowrap}
+.orbit-rate .icon {color:#d98139}
+.orbit-detail {margin:14px 14px 2px;border:1px solid var(--rule);border-radius:16px;background:linear-gradient(120deg,#f4f9ff,#f4f1ff);padding:16px}
+.orbit-detail>div {display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}
+.orbit-detail svg {width:43px;height:43px}
+.orbit-detail strong {font-size:17px}
+.orbit-detail p {display:block;font-size:12px;color:var(--muted);margin:4px 0}
+.inspector-pane,.workbench .inspector-pane {background:#fcfdff;border-left:1px solid var(--rule);box-shadow:-8px 0 28px #20438707}
+.inspector-pane .ip-section-head h3 {color:#44587f;font-size:13px}
+.inspector-pane .ip-section+.ip-section {border-top:1px solid var(--rule)}
+.inspector-pane .ip-kv dt {color:#627599}
+.ip-track i {background:var(--blue)}
+.ip-track i.warn {background:#d57932}
+#rail:not([hidden]) {border:1px solid #e1e9f8;box-shadow:var(--shadow-air);background:#fffffff5;border-radius:16px}
+.rail-btn.active,.rail-btn:hover {background:var(--hover);color:#385eda}
+.model-fan-popover,.station-menu {border-color:#d3dff9;background:#fcfdff;box-shadow:0 18px 60px #344d8c27}
+.model-fan-head .fan-engines button[aria-pressed=true],.card-mode-switch .card-mode-button[aria-pressed=true] {background:#395ed9;color:white}
+.hand-slot.active .hand-face {outline:2px solid #4c6ced;outline-offset:2px}
+.approval-card,.plan-card,.flow-panel,.wb-review,.wb-summary {background:#fcfdff;border:1px solid #dfe7f9;border-radius:15px;box-shadow:var(--shadow-air)}
+/* Office, workbench & team rooms */
+.shell.workbench {--bg:#f6f9ff;--green:#415ed0;--side:#f7faff;--panel:#fff;--rule:#dee6f4;--text:#192948;--muted:#586d90;--hover:#eaf0ff;background:var(--bg)}
+.workbench .sidebar {background:linear-gradient(#fff,#f0f5ff);border-color:var(--rule)}
+.workbench .wb-tree-row.active,.workbench .side-item.active {background:#e5edff;color:#2e4dae}
+.workbench .wb-folder {color:#3e5376}
+.wb-dot[data-state=running] {background:#4372fc;animation:beacon 1.9s ease-out infinite}
+@keyframes beacon {0%{box-shadow:0 0 0 1px #4372fc66}80%,100%{box-shadow:0 0 0 6px #4372fc00}}
+.wb-index {padding:28px clamp(21px,4cqw,48px) 48px}
+.wb-index header {margin-bottom:20px}
+.wb-index h1,.studio-header h1,.settings-header h1,.room-head h1 {color:#1b335b;font-size:25px;letter-spacing:-.03em}
+.sky-office {display:flex;align-items:center;justify-content:space-between;width:100%;padding:23px 26px;border-radius:21px;background:linear-gradient(90deg,#f4f9fff7,transparent 74%),url('./skyline.png') center 40%/cover;color:#213966;text-align:left;box-shadow:var(--shadow-air);min-height:138px;gap:12px}
+.sky-office:hover {box-shadow:0 6px 23px #3c61bb25}
+.sky-office small,.sky-office strong {display:flex;align-items:center;gap:8px}
+.sky-office small {font-size:11px;color:#344f9c;letter-spacing:.16em;font-weight:650;margin-bottom:8px}
+.sky-office strong {font-size:22px}
+.sky-office:hover .icon {transform:translateX(4px)}
+.office-faces {display:flex;align-items:center}
+.office-faces .avatar,.office-faces em {width:clamp(36px,6cqw,65px);height:clamp(36px,6cqw,65px);border-radius:50%;border:3px solid white;background:#e4efff;margin-left:-9px;box-shadow:0 4px 9px #213e7421;transition:transform .23s var(--cycle)}
+.office-faces .avatar:nth-child(even) {background:#f8e9ff}
+.office-faces .avatar:hover {transform:translateY(-7px);z-index:1}
+.office-faces em {display:grid;place-items:center;font-size:14px;font-weight:600;font-style:normal}
+.sky-filters {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:17px 0 23px}
+.sky-filters button {display:flex;align-items:center;gap:9px;background:white;border:1px solid var(--rule);padding:15px;border-radius:15px;font-size:13px;color:#4a6084;box-shadow:var(--shadow-air)}
+.sky-filters button:hover,.sky-filters button[aria-pressed=true] {background:#eef4ff;border-color:#9fb7ff;color:#2e50c3}
+.sky-filters strong {font-size:21px;margin-left:auto;color:var(--text);font-variant-numeric:tabular-nums}
+.sky-filters .icon {color:var(--blue)}
+.sky-filters button[data-kind=needs] .icon {color:#cd752c}
+.sky-filters button[data-kind=done] .icon {color:#138e7a}
+.sky-project,.wb-index .wb-welcome {border-radius:18px;background:white;border:1px solid var(--rule);overflow:hidden;margin-bottom:15px;box-shadow:var(--shadow-air)}
+.sky-project h2 {margin:0;padding:15px 19px;overflow-wrap:anywhere}
+.sky-project h2 .icon {color:#5982ec}
+.sky-project .wb-index-row {padding:15px 19px}
+.wb-index-row:hover {background:#f2f7ff}
+.wb-index-row .avatar,.wb-tree-row .avatar {border-radius:50%;border:2px solid white;background:#e9f1ff}
+.wb-tabs button[aria-selected=true],.wb-tabs button.active {color:var(--green);border-color:var(--green)}
+.room-head,.studio-header,.settings-header {padding:20px 22px;border-radius:18px;background:linear-gradient(95deg,#fff 26%,#ffffffeb 51%,#f2f7ff61),url('./skyline.png') center 35%/cover;border:1px solid var(--rule)}
+.studio-header .actions {flex-wrap:wrap}
+.room-head-icon {background:var(--accent-grad);box-shadow:0 4px 16px #3558ca22}
+.room-panel,.room-chat-feed,.room-member-chip,.room-brief,.room-card {border-color:var(--rule);box-shadow:var(--shadow-air)}
+.room-member-chip.active {background:#edf4ff;border-color:#aec6ff}
+.room-composer-label,.room-composer-bar small {color:#55698e}
+.cards-page .studio-header {background:linear-gradient(120deg,#e3eeffed,#f4f6ffbd),url('./skyline.png') center/cover}
+.cards-page .card-mode-switch {background:#ffffffdc;border-color:#d8e4f7}
+#main:has(.cards-page) {background:linear-gradient(180deg,#eef4ffea,#f7fafff2),url('./skyline.png') center/cover}
+.cards-stage .holo-card-scene {transition:filter .23s ease}
+.cards-stage .holo-card-scene:hover {filter:drop-shadow(0 8px 10px #284c961c)}
+.settings-page {background:#f5f8ff}
+.settings-nav {background:#fcfdff;border-right-color:var(--rule)}
+.settings-content {background:transparent}
+.settings-tab-btn {color:#4b6082;border-radius:10px}
+.settings-tab-btn.active {background:#e9f0ff;border-color:#cedefe;color:#304fae;box-shadow:none}
+.settings-header p {color:#536686;max-width:80%}
+.setting-group,.settings-page .service-manager,.engine-pages .layout-card {border-color:var(--rule);box-shadow:var(--shadow-air);border-radius:16px;background:#fff}
+.setting-row-text span,.setting-section-desc {color:#607394}
+.setting-row-text strong,.setting-section-title {color:#273e62}
+.setting-group :is(input,select,textarea):focus {border-color:#8caff6}
+.toggle-switch[aria-pressed=true] {background:var(--blue)}
+#dialog {border-radius:20px;border-color:#dfe8fb;box-shadow:0 22px 80px #13286035}
+#dialog::backdrop {background:#24375a48;backdrop-filter:blur(4px)}
+#dialog[open] {animation:sky-arrive .22s var(--cycle)}
+#dialog .modal-head {background:linear-gradient(100deg,#fff,#f2f6ff)}
+.toast {border-radius:13px;background:#213a63}
+@keyframes sky-arrive {from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:translateY(0)}}
+@container studio (max-width:760px) {
+  .sky-filters {gap:6px}
+  .sky-filters button {gap:6px;padding:11px 8px}
+  .sky-filters button .icon {display:none}
+  .sky-lower {flex-direction:column;gap:14px}
+  .sky-lower .sky-board:not(:only-child) {order:0}
+  .sky-board:not(:only-child) .flight-meters {flex-direction:row}
+  .work-shortcuts button {padding:9px;gap:6px;font-size:13px}
+  .work-shortcuts .icon:last-child {display:none}
+  .work-home .sky-hero {height:204px}
+  .orbit-cache {display:none}
+}
+@container studio (max-width:550px) {
+  .chat-shell.work-home {padding-inline:14px}
+  .sky-greeting h1 {font-size:22px}
+  .sky-byline {font-size:9px}
+  .sky-role {font-size:11px;padding:6px 8px;gap:5px}
+  .sky-role strong {font-size:12px}
+  .work-start .sky-hero {height:170px}
+  .work-shortcuts {gap:5px}
+  .work-shortcuts button {justify-content:center;flex-direction:column}
+  .sky-board .flight-meters button {flex-direction:column;gap:5px;padding:7px}
+  .flight-meters button strong {margin:auto}
+  .sky-filters {grid-template-columns:1fr 1fr}
+  .sky-office {padding:14px;flex-wrap:wrap}
+  .office-faces {margin-left:8px}
+  .orbit-strip {gap:9px}
+  .orbit-rate {display:none}
+  .chat-composer-bar,.chat-composer .composer-tools {flex-wrap:wrap}
+  .work-mode small {display:none}
+}
+@media(max-height:725px) {
+  .sky-brand {margin:0 8px 9px;font-size:17px}
+  .sky-brand svg {width:26px;height:26px}
+  .chat-shell.work-home {padding-block:12px}
+  .work-home .sky-hero {height:185px}
+  .work-home .chat-composer textarea {min-height:72px}
+  .sky-lower {margin-top:15px}
+}
+@media(max-width:930px) {
+  .topbar .title-center,.flight-trigger span {display:none}
+  .main-shell .topbar {padding-inline:13px;grid-template-columns:minmax(0,1fr) auto}
+}
+@media(prefers-reduced-motion:reduce) {
+  *,*::before,*::after {animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important;scroll-behavior:auto!important}
+}
+
+/* Keep navigation and hit areas aligned in both shell modes. */
+.side-bottom .icon-button {display:flex;align-items:center;justify-content:center;height:34px;white-space:nowrap}
+.side-bottom .side-version {display:flex;align-items:center}
+.workbench .side-top {border:0;height:34px;padding-bottom:0}
+.workbench .segmented {background:#eaf0fb}
+.workbench .side-label {color:#60718b}
+.workbench .wb-folder span {color:#385785}
+.workbench .wb-index-row,.workbench .wb-tree-row button {color:#243954}
+.work-recent button,.sky-office,.flight-list button,.flight-list button:hover {border:0}
+.work-recent button+button {box-shadow:0 -1px #e9eef8}
+.work-recent button:hover {background:#eff4ff;color:#2a4eaf}
+.work-recent .avatar {background:#edf2ff}
+.work-home .work-start:has(.model-fan-popover) .sky-hero {height:146px}
+.work-home .work-start:has(.model-fan-popover) .sky-byline {display:none}
+.work-home .work-start:has(.model-fan-popover) .sky-greeting h1 {font-size:23px;margin-block:5px}
+.work-home .chat-dock:has(.model-fan-popover) {margin-top:0}
+.work-home .model-fan-popover {margin-top:6px}
+.work-start .sky-greeting {min-width:0}
+.sky-role {max-width:100%;white-space:nowrap}
+.sky-role strong {overflow:hidden;text-overflow:ellipsis;min-width:0}
+.sky-role .icon {flex:none}
+.settings-tab-btn .icon {width:16px;height:16px;flex:none}
+.settings-tab-btn {gap:10px}
+.engine-pages .layout-card {display:flex;flex-direction:column;gap:10px;padding:16px;align-items:stretch}
+.engine-pages .layout-card:hover {background:#fafdff;border-color:#aec1f9;transform:translateY(-2px)}
+.engine-pages .layout-card strong {display:flex;gap:10px;align-items:center;color:var(--text);font-size:14px}
+.engine-pages .layout-card strong i {display:grid;place-items:center;width:32px;height:32px;flex:none;background:var(--accent-soft);border-radius:10px;color:#4d61c7}
+.engine-pages .layout-card[data-id="acp:claude"] i {background:#fff0e8;color:#c15129}
+.engine-pages .layout-card[data-id="acp:codex"] i {background:#e1f4f1;color:#126257}
+.engine-pages .layout-card[data-id="acp:gemini"] i {background:#eff1ff;color:#295fcf}
+.engine-pages .layout-card svg {width:19px;height:19px;color:inherit}
+.engine-pages .layout-card span {color:#5a6d8a;line-height:1.62}
+.engine-pages .engine-cap-tags {margin-top:auto;padding-top:3px}
+.engine-pages .engine-cap-tags .badge {background:#f5f8ff;border-color:#e5ebfa;color:#4d6282}
+.engine-pages .layout-card:focus-visible {outline:2px solid var(--blue)}
+.sky-project .wb-dot[data-state=planned] {background:#e4944d}
+.msg-row.live .msg-meta img {animation:sky-live 2s ease-in-out infinite}
+@keyframes sky-live {50% {box-shadow:0 0 0 4px #708dfa25}}
+@container studio (max-width:790px) {
+  .settings-page {grid-template-columns:175px minmax(0,1fr)}
+  .settings-page .settings-content {padding:19px 14px}
+  .settings-header {padding:16px}
+  .settings-header .actions {flex-wrap:wrap}
+  .settings-page .setting-row {flex-wrap:wrap;gap:10px}
+  .settings-page .setting-control {max-width:100%;min-width:0}
+  .settings-page .service-manager {grid-template-columns:minmax(0,1fr)}
+  .cards-page .studio-header,.live-office .studio-header {flex-wrap:wrap;gap:14px}
+}
+@container studio (max-width:520px) {
+  .settings-page {display:flex;flex-direction:column}
+  .settings-nav {flex:none;max-height:155px;overflow:auto}
+  .settings-content {min-height:0}
+  .work-start .sky-hero {height:168px}
+}
+@media(max-width:670px) { .flight-trigger em {display:none} }
+
+.orbit-gauge.empty .orbit-fill {stroke:transparent}
+.flight-note {margin:13px 3px 0;font-size:12px;color:var(--muted);line-height:1.6}
+@media(prefers-reduced-motion:no-preference) {
+  .sky-art img {animation:sky-portrait 5.8s ease-in-out infinite}
+  @keyframes sky-portrait {50%{translate:0 3px}}
+}
+
+.sky-progress {display:block;width:88px;height:6px;border-radius:8px;overflow:hidden;background:#e8eef9}
+.sky-progress>i {display:block;height:100%;background:linear-gradient(90deg,#506eef,#42bbbf);border-radius:8px;transition:width .38s var(--cycle)}
+.sky-nodes {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:10px;padding:0 18px 17px}
+.sky-nodes button {display:flex;align-items:center;gap:10px;text-align:left;min-width:0;padding:12px;border-radius:13px;background:#f6f9fe;color:#223b63;border:1px solid #e8eef9}
+.sky-nodes button:hover {background:#f1f6ff;border-color:#b9cdf9;transform:translateY(-1px)}
+.sky-nodes button[data-state=running] {background:linear-gradient(115deg,#edf3ff,#effafa)}
+.sky-nodes button .avatar {flex:none;width:38px;height:38px;border-radius:12px;background:#e6f0ff;box-shadow:0 0 0 2px white}
+.sky-nodes button>span:nth-child(2) {display:grid;gap:3px;min-width:0;flex:1}
+.sky-nodes button :is(strong,small) {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.sky-nodes strong {font-size:14px}
+.sky-nodes small,.sky-nodes em {font-size:12px;color:var(--muted);font-style:normal}
+.sky-nodes em {display:flex;gap:7px;align-items:center}
+.sky-nodes [data-state=running] em {color:#2756c7}
+.sky-nodes [data-state=done] em {color:#17806a}
+.sky-nodes [data-state=failed] em {color:#ac374b}
+
+
+.sidebar>.segmented {grid-template-columns:minmax(0,.91fr) minmax(0,1.09fr);margin:4px 1px 10px}
+.sidebar>.segmented .segment {white-space:nowrap;min-width:0;gap:5px;padding:5px 3px}
+.segment em {flex:none}
+.settings-nav {overflow-x:hidden;min-width:0}
+.settings-nav>* {min-width:0;flex-shrink:0}
+.settings-nav-foot {grid-template-columns:minmax(0,1fr)}
+.settings-profile-pill,.settings-profile-pill>span {min-width:0}
+.settings-profile-pill small {max-width:100%}
+.settings-tab-btn:has(.icon) {justify-content:flex-start}
+.settings-page .service-manager aside {background:#f5f8ff}
+.settings-page #service-list {min-width:0;grid-template-columns:minmax(0,1fr)}
+#service-list button {border-radius:11px;gap:9px;padding:10px;font-size:13px}
+#service-list button b {background:#fff;border:1px solid #dbe4fa;color:#4867b9;flex-shrink:0}
+#service-list :is(.icon,.edition-symbol) {width:17px;height:17px;color:inherit}
+#service-list button span {min-width:0;overflow-wrap:anywhere}
+#service-list button[aria-pressed=true],#service-list button:hover {background:#e5edff;color:#294ba7}
+.settings-page #service-detail {padding:21px;min-width:0}
+.settings-page #service-detail :is(fieldset,.model-rows) {border-color:#dce5f4;border-radius:13px;min-width:0}
+@container studio (max-width:900px){
+  .settings-page .service-manager {grid-template-columns:minmax(0,1fr);height:auto;min-height:0}
+  .settings-page .service-manager aside {overflow:visible;border:0;border-bottom:1px solid var(--rule)}
+  .settings-page #service-list {display:flex;overflow-x:auto;padding-bottom:4px}
+  #service-list button {flex:none;max-width:226px}
+  .settings-page #service-detail {overflow:visible;padding:15px}
+  .settings-page #service-detail label {grid-template-columns:85px minmax(0,1fr)}
+  .settings-header h1 {font-size:21px}
+  .settings-header .section-head {flex-wrap:wrap;gap:9px;margin:0}
+}
+

@@ -1,20 +1,37 @@
+# dependencies
 node_modules/
+.pnpm-store/
+
+# build & packaging output
 dist/
-release/
-release-mac/
-build/mac-node-runtime/
-.npm-cache/
-.electron-cache/
-.electron-temp/
-.builder-cache/
-.builder-temp/
-.airoom-smoke/
-.test-cache/
-.runtime-temp/
+build/
+out/
+*.app
+*.dmg
+*.zip
+
+# turbo / tooling caches
+.turbo/
+.cache/
+*.tsbuildinfo
+
+# runtime data (never in repo; real data lives in ~/.ai-room)
 .airoom/
-.airoom-data/
+*.sqlite
+*.sqlite-journal
+vault.enc.json
+
+# local release leftovers
+release-tmp/
+release-backup-*/
+
+# env & secrets
 .env
+.env.*
+!.env.example
+
+# OS / editor noise
+.DS_Store
+*.swp
 *.log
-tests/results/
-tests/ui/results/
-release-assets/
+/apps/studio/workbench.js

@@ -1,0 +1,1049 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="airoom-csrf" content="__AI_ROOM_CSRF_TOKEN__">
+  <title>AI ROOM</title>
+  <link rel="preload" href="/assets/skyline.png" as="image">
+  <link rel="stylesheet" href="/style.css">
+  <style>
+    /* ===== 1. Native Desktop App Frame & Selection Lock ===== */
+    html, body {
+      height: 100%;
+      overflow: hidden;
+      user-select: none;
+      -webkit-user-select: none;
+      cursor: default;
+    }
+    .shell { height: 100dvh; overflow: hidden; grid-template-columns: 238px minmax(0, 1fr); }
+    .sidebar { height: 100dvh; padding: 20px 14px 16px; }
+    .main-shell { height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+    .topbar { flex: 0 0 58px; height: 58px; padding: 0 20px; }
+    .workspace-body { flex: 1 1 auto; min-height: 0; display: flex; overflow: hidden; }
+    #main { flex: 1 1 auto; min-width: 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
+
+    input, textarea, pre, code, .selectable, .msg-text, .diff {
+      user-select: text;
+      -webkit-user-select: text;
+      cursor: auto;
+    }
+    button, select, a, summary { user-select: none; -webkit-user-select: none; }
+    img { -webkit-user-drag: none; user-select: none; }
+
+    html.desktop-darwin .sidebar { padding-top: 50px; }
+    html.desktop-darwin .topbar { -webkit-app-region: drag; }
+    html.desktop-darwin .topbar button,
+    html.desktop-darwin .topbar a,
+    html.desktop-darwin .topbar input,
+    html.desktop-darwin .topbar select { -webkit-app-region: no-drag; }
+
+    /* ===== 2. Sidebar Rich Office Roster (Larger Agent Headers + Assigned Tasks) ===== */
+    .desk-group {
+      display: grid;
+      gap: 4px;
+      padding: 6px;
+      border-radius: 12px;
+      background: #faf9fd;
+      border: 1px solid #ece8f6;
+      margin-bottom: 8px;
+    }
+    .desk-group.active-group {
+      background: #f3efff;
+      border-color: #d6c8fb;
+    }
+    .desk-card-btn {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 6px;
+      border: 0;
+      border-radius: 9px;
+      background: transparent;
+      text-align: left;
+      color: var(--text);
+    }
+    .desk-card-btn:hover { background: #ebe5fd88; }
+    .desk-avatar-lg {
+      position: relative;
+      width: 42px;
+      height: 42px;
+      flex: 0 0 42px;
+      border-radius: 12px;
+      overflow: visible;
+    }
+    .desk-avatar-lg img {
+      width: 42px;
+      height: 42px;
+      object-fit: cover;
+      border-radius: 12px;
+      border: 2px solid #fff;
+      box-shadow: 0 3px 10px #3a23701c;
+      display: block;
+    }
+    .status-orb {
+      position: absolute;
+      right: -3px;
+      bottom: -3px;
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      border: 2px solid #fff;
+      background: #9c98ad;
+    }
+    .status-orb.running { background: #3b82f6; box-shadow: 0 0 0 3px #3b82f633; animation: orbPulse 1.4s infinite; }
+    .status-orb.pending { background: #d97706; box-shadow: 0 0 0 3px #d9770628; }
+    .status-orb.done { background: #16a34a; }
+    @keyframes orbPulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.18); opacity: .7; } }
+    .desk-meta { min-width: 0; flex: 1; }
+    .desk-meta strong { display: block; font-size: .88rem; line-height: 1.2; }
+    .desk-meta small { display: block; font-size: .74rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+    .desk-subtasks {
+      display: grid;
+      gap: 2px;
+      padding-left: 8px;
+      border-left: 2px solid #e4dcf8;
+      margin: 2px 0 2px 19px;
+    }
+    .desk-task-item {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 5px 8px;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--muted);
+      font-size: .78rem;
+      text-align: left;
+    }
+    .desk-task-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .desk-task-item:hover { background: #eae3fc; color: var(--text); }
+    .desk-task-item.active { background: #e4dbff; color: var(--green); font-weight: 600; }
+
+    /* ===== 3. Topbar & Live Pills ===== */
+    .live-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: .76rem; font-weight: 620; border: 1px solid #d7cefa; background: #f2edff; color: #5b3ec4; white-space: nowrap; }
+    .live-dot { width: 7px; height: 7px; border-radius: 50%; background: #26a269; box-shadow: 0 0 0 3px #26a26925; }
+    .engine-tag { font-family: "SFMono-Regular", Consolas, monospace; font-size: .73rem; padding: 2px 7px; border-radius: 6px; background: #eef1fd; color: #3652a4; border: 1px solid #d8e1fa; }
+
+    /* ===== 4. Right Collapsible Agent Harness Inspector Panel ===== */
+    .inspector-pane {
+      width: 356px;
+      flex: 0 0 356px;
+      border-left: 1px solid var(--rule);
+      background: #ffffff;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      overflow: hidden;
+    }
+    .inspector-pane[hidden] { display: none !important; }
+    .inspector-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--rule);
+      background: #faf9fd;
+    }
+    .inspector-tabs {
+      display: flex;
+      gap: 4px;
+      padding: 8px 12px 0;
+      border-bottom: 1px solid var(--rule);
+      background: #faf9fd;
+    }
+    .insp-tab {
+      padding: 7px 11px;
+      border: 0;
+      border-bottom: 2px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      font-size: .81rem;
+      font-weight: 580;
+    }
+    .insp-tab.active { color: var(--green); border-bottom-color: var(--green); }
+    .inspector-body {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 14px;
+      display: grid;
+      gap: 12px;
+      align-content: start;
+    }
+    .meter-card {
+      padding: 12px 13px;
+      border: 1px solid #e7e3f3;
+      border-radius: 11px;
+      background: #fcfbff;
+      display: grid;
+      gap: 8px;
+    }
+    .meter-row { display: flex; justify-content: space-between; align-items: baseline; font-size: .8rem; }
+    .meter-track {
+      height: 7px;
+      border-radius: 999px;
+      background: #ebe7f7;
+      overflow: hidden;
+    }
+    .meter-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #7c5ce6, #5a3fc7);
+      transition: width .25s ease;
+    }
+    .meter-fill.warn { background: linear-gradient(90deg, #f59e0b, #d97706); }
+    .meter-fill.good { background: linear-gradient(90deg, #22c55e, #16a34a); }
+    .kv-grid { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; font-size: .8rem; }
+    .kv-grid dt { color: var(--muted); }
+    .kv-grid dd { margin: 0; text-align: right; font-weight: 560; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .perm-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+    .perm-pill { font-size: .74rem; padding: 3px 8px; border-radius: 6px; background: #f2eefc; color: #543bb0; border: 1px solid #e0d6fa; }
+
+    /* ===== 5. Super Agent & Desk Chat Shell + Live Presence Header ===== */
+    .chat-shell {
+      flex: 1 1 auto;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      background: radial-gradient(circle at 50% 0%, #f3efff 0%, #f8f9fc 46%);
+    }
+    .presence-header {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 12px clamp(16px, 3vw, 28px);
+      border-bottom: 1px solid #e9e6f3;
+      background: #ffffffdf;
+      backdrop-filter: blur(10px);
+    }
+    .presence-left {
+      display: flex;
+      align-items: center;
+      gap: 13px;
+      min-width: 0;
+    }
+    .presence-avatar {
+      position: relative;
+      width: 50px;
+      height: 50px;
+      flex: 0 0 50px;
+      border-radius: 15px;
+      padding: 2px;
+      background: linear-gradient(135deg, #c6b6fa, #e7dfff);
+      box-shadow: 0 6px 18px #6749cd20;
+    }
+    .presence-avatar.running {
+      background: linear-gradient(135deg, #60a5fa, #7c5ce6, #a855f7);
+      animation: ringGlow 1.8s infinite linear;
+    }
+    @keyframes ringGlow { 0%, 100% { box-shadow: 0 0 0 0 #6749cd38; } 50% { box-shadow: 0 0 0 6px #6749cd16; } }
+    .presence-avatar img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      border-radius: 13px;
+      display: block;
+      background: #fff;
+    }
+    .presence-info { min-width: 0; }
+    .presence-name-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .presence-name-row strong { font-size: .98rem; color: var(--text); }
+    .presence-status-line {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: .8rem;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .presence-dot { width: 8px; height: 8px; border-radius: 50%; background: #16a34a; flex: 0 0 auto; }
+    .presence-dot.running { background: #3b82f6; animation: orbPulse 1.2s infinite; }
+    .presence-dot.pending { background: #d97706; }
+    .presence-dot.idle { background: #9c98ad; }
+    .presence-account-pill {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid #e4def4;
+      background: #f9f7ff;
+      font-size: .78rem;
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .presence-account-pill:hover { border-color: #bfb0ee; background: #f1ebff; color: var(--text); }
+
+    .chat-welcome {
+      flex: 1 1 auto;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 24px 24px 10px;
+      text-align: center;
+      gap: 12px;
+    }
+    .welcome-avatar {
+      position: relative;
+      width: 74px;
+      height: 74px;
+      border-radius: 22px;
+      padding: 3px;
+      background: linear-gradient(135deg, #c6b6fa, #f0eaff);
+      box-shadow: 0 14px 34px #6749cd24;
+    }
+    .welcome-avatar img { width: 100%; height: 100%; object-fit: cover; border-radius: 19px; display: block; }
+    .welcome-title { font-size: clamp(1.5rem, 2.8vw, 1.98rem); font-weight: 760; letter-spacing: -.03em; color: #1f1735; }
+    .welcome-sub { color: var(--muted); font-size: .9rem; max-width: 500px; }
+    .quick-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 6px; max-width: 680px; }
+    .chip-btn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 13px; border-radius: 999px; border: 1px solid #e0d8f5; background: #ffffffdc; color: #3e3560; font-size: .82rem; font-weight: 540; }
+    .chip-btn:hover { background: #f2edff; border-color: #bfaef0; color: var(--green); }
+
+    .chat-stream { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 20px clamp(16px, 4vw, 32px) 22px; }
+    .chat-stream-inner { width: min(100%, 760px); margin: 0 auto; display: grid; gap: 15px; }
+
+    .msg-row { display: flex; gap: 11px; align-items: flex-start; }
+    .msg-row.user { justify-content: flex-end; }
+    .msg-row.user .msg-bubble { max-width: 82%; background: #efeaff; border: 1px solid #dfd4ff; color: #1f1735; border-radius: 16px 16px 4px 16px; padding: 11px 15px; }
+    .msg-row.assistant .msg-body { flex: 1; min-width: 0; display: grid; gap: 6px; }
+    .msg-meta { display: flex; align-items: center; gap: 8px; font-size: .77rem; color: var(--muted); }
+    .msg-meta strong { color: var(--text); font-size: .84rem; }
+    .msg-row.assistant .msg-bubble { background: #fff; border: 1px solid #e7e4f1; border-radius: 4px 16px 16px 16px; padding: 13px 16px; box-shadow: 0 2px 10px #2b1d4b06; }
+    .msg-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.72; font-size: .92rem; }
+    .typing-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--green); margin-left: 6px; animation: orbPulse 1.1s infinite; }
+
+    .trace-box { border: 1px solid #e6e2f0; border-radius: 11px; background: #faf9fd; padding: 9px 13px; }
+    .trace-box summary { cursor: pointer; font-weight: 600; font-size: .81rem; color: var(--muted); list-style: none; display: flex; justify-content: space-between; align-items: center; }
+    .trace-list { margin-top: 8px; display: grid; gap: 5px; border-top: 1px solid var(--rule); padding-top: 8px; }
+    .trace-item { display: flex; gap: 8px; align-items: baseline; font-size: .79rem; color: var(--muted); }
+    .plan-card { border: 1.5px solid #cbbcf7; background: linear-gradient(155deg, #fbf9ff, #f4efff); border-radius: 14px; padding: 15px 16px; display: grid; gap: 11px; }
+    .inline-changes { border: 1px solid #ebdcb9; background: #fffbf2; border-radius: 13px; padding: 12px 15px; display: grid; gap: 8px; }
+
+    .chat-dock { flex: 0 0 auto; padding: 10px clamp(16px, 4vw, 32px) 16px; background: linear-gradient(180deg, transparent, #f8f9fc 24%); }
+    .chat-composer { width: min(100%, 760px); margin: 0 auto; background: #fff; border: 1px solid #dcd5ee; border-radius: 16px; box-shadow: 0 10px 28px #33206410; }
+    .chat-composer:focus-within { border-color: #9e86e6; box-shadow: 0 12px 32px #6749cd1c; }
+    .chat-composer textarea { border: 0; background: transparent; resize: none; min-height: 52px; max-height: 170px; padding: 13px 16px 6px; font-size: .93rem; line-height: 1.55; outline: none; }
+    .chat-composer-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px 9px 12px; border-top: 1px solid #f0edf7; flex-wrap: wrap; }
+    .composer-pills { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .pill-btn { display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px; min-height: 30px; border-radius: 8px; border: 1px solid #e5e1f0; background: #f9f8fc; color: #494462; font-size: .78rem; font-weight: 560; }
+    .pill-btn:hover { background: #f0ebff; border-color: #cfc2f2; color: var(--green); }
+    .pill-btn .icon { width: 14px; height: 14px; }
+    .send-btn { min-height: 32px; padding: 5px 14px; border-radius: 9px; font-size: .83rem; }
+    .dock-hint { width: min(100%, 760px); margin: 6px auto 0; display: flex; justify-content: space-between; gap: 10px; font-size: .75rem; color: var(--dim); padding: 0 4px; }
+
+    /* ===== 6. Polished Company Board (Proportional 16:9 Studio + Aligned Pins + Desk Strip) ===== */
+    .studio-page { width: min(100% - 48px, 1120px); margin: 22px auto 34px; display: grid; gap: 18px; }
+    .studio-header { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
+    .studio-stage-wrap {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      max-height: 460px;
+      border-radius: 20px;
+      overflow: hidden;
+      border: 1px solid #dfd6f6;
+      background: #e9e1fc url("/assets/office.webp") center / cover no-repeat;
+      box-shadow: 0 14px 36px #3a237014;
+    }
+    .studio-stage-scrim {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(180deg, #1e123808 0%, transparent 45%, #1e123822 100%);
+      pointer-events: none;
+    }
+    .stage-hotspot {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 6px 11px 6px 6px;
+      border-radius: 999px;
+      border: 1.5px solid #ffffffdd;
+      background: #ffffffeb;
+      backdrop-filter: blur(10px);
+      box-shadow: 0 8px 22px #26164a24;
+      color: var(--text);
+      transition: transform .18s cubic-bezier(.22,1,.36,1), box-shadow .18s, border-color .18s;
+      z-index: 2;
+    }
+    .stage-hotspot:hover {
+      transform: translate(-50%, -54%) scale(1.05);
+      border-color: var(--green);
+      box-shadow: 0 14px 28px #5d3ec738;
+      z-index: 4;
+    }
+    .stage-hotspot .hs-avatar { position: relative; width: 34px; height: 34px; border-radius: 50%; flex: 0 0 34px; }
+    .stage-hotspot .hs-avatar img { width: 34px; height: 34px; border-radius: 50%; object-fit: cover; display: block; border: 1.5px solid #e6defb; }
+    .stage-hotspot .hs-text { text-align: left; line-height: 1.2; }
+    .stage-hotspot .hs-text strong { display: block; font-size: .82rem; }
+    .stage-hotspot .hs-text small { display: block; font-size: .71rem; color: var(--muted); }
+    /* Exact coordinates matching the 3 desks, center roundtable, and right-bottom sofa in office.webp */
+    .hs-iris { left: 23.5%; top: 47%; }
+    .hs-luma { left: 49.5%; top: 34%; }
+    .hs-vela { left: 74%; top: 45%; }
+
+    .stage-zone-pill {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid #e2daf7;
+      background: #ffffffdd;
+      backdrop-filter: blur(8px);
+      color: #463c68;
+      font-size: .78rem;
+      font-weight: 620;
+      box-shadow: 0 6px 16px #23144a1c;
+      transition: transform .16s, background .16s, color .16s;
+      z-index: 2;
+    }
+    .stage-zone-pill:hover { transform: translate(-50%, -54%) scale(1.04); background: #fff; color: var(--green); border-color: #bca9ef; }
+    .zone-roundtable { left: 45.5%; top: 69%; }
+    .zone-meeting { left: 45.5%; top: 82%; }
+    .zone-lounge { left: 77.5%; top: 75%; }
+    .zone-files { left: 16%; top: 84%; }
+
+    .stage-handoff-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
+    .stage-handoff-path { fill: none; stroke: #6749cd; stroke-width: .55; stroke-dasharray: 2 1.5; animation: dashFlow 1.4s linear infinite; }
+    @keyframes dashFlow { to { stroke-dashoffset: -7; } }
+
+    .desk-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+    .desk-strip-card {
+      padding: 15px;
+      border-radius: 14px;
+      border: 1px solid var(--rule);
+      background: #fff;
+      display: grid;
+      gap: 10px;
+      transition: border-color .15s, box-shadow .15s;
+    }
+    .desk-strip-card:hover { border-color: #c8baf4; box-shadow: 0 8px 24px #45299a0f; }
+
+    /* ===== 7. True 3D Pop-Out + Lenticular Holographic Collectible Cards ===== */
+    .cards-page { width: min(100% - 48px, 1140px); margin: 26px auto 52px; display: grid; gap: 26px; }
+    .cards-stage {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 298px), 1fr));
+      gap: 44px 28px;
+      padding: 42px 8px 18px;
+    }
+    @media (max-width: 660px) { .desk-strip { grid-template-columns: 1fr; } }
+
+    .holo-card-scene {
+      perspective: 1150px;
+      position: relative;
+      height: 458px;
+      overflow: visible;
+    }
+    .holo-card-flipper {
+      --flip-half: .28s;
+      position: relative;
+      width: 100%;
+      height: 100%;
+      transform-style: preserve-3d;
+      transition: transform .56s cubic-bezier(.62, 0, .38, 1);
+    }
+    .holo-card-scene.is-flipped .holo-card-flipper {
+      transform: rotateY(180deg);
+    }
+
+    .holo-card-face {
+      position: absolute;
+      inset: 0;
+      border-radius: 22px;
+      backface-visibility: hidden;
+      -webkit-backface-visibility: hidden;
+      transform-style: preserve-3d;
+      transition: visibility 0s linear var(--flip-half), opacity 0s linear var(--flip-half);
+    }
+    .holo-card-front { visibility: visible; opacity: 1; }
+    .holo-card-back { visibility: hidden; opacity: 0; }
+    .is-flipped > .holo-card-flipper > .holo-card-front { visibility: hidden; opacity: 0; }
+    .is-flipped > .holo-card-flipper > .holo-card-back { visibility: visible; opacity: 1; }
+
+    /* Front 3D tilt container */
+    .holo-tilt {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      border-radius: 22px;
+      transform-style: preserve-3d;
+      transform: rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+      will-change: transform;
+      box-shadow:
+        calc(var(--ry, 0) * -1.5px) calc(var(--rx, 0) * 1.5px + 18px) 38px rgba(38, 22, 78, .22),
+        0 0 0 1px rgba(255,255,255,.78) inset;
+      transition: box-shadow .18s ease-out;
+    }
+    .holo-card-scene {
+      --accent: #6d4cd8;
+      --bg-grad: linear-gradient(155deg, #271b4a 0%, #583ca8 48%, #c9b5ff 100%);
+      --glow: rgba(139, 92, 246, .48);
+    }
+    .holo-card-scene[data-theme="opus"] {
+      --accent: #c96432;
+      --bg-grad: linear-gradient(155deg, #3c1e12 0%, #c46431 48%, #ffe0be 100%);
+      --glow: rgba(217, 112, 54, .48);
+    }
+    .holo-card-scene[data-theme="gemini"] {
+      --accent: #2f6fd6;
+      --bg-grad: linear-gradient(155deg, #10244a 0%, #2f6fd6 48%, #b9e2ff 100%);
+      --glow: rgba(66, 133, 244, .48);
+    }
+    .holo-card-scene[data-theme="deepseek"] {
+      --accent: #3852d6;
+      --bg-grad: linear-gradient(155deg, #111b48 0%, #3750c9 48%, #c3d0ff 100%);
+      --glow: rgba(77, 107, 254, .48);
+    }
+    .holo-card-scene[data-theme="fable"] {
+      --accent: #b8426f;
+      --bg-grad: linear-gradient(155deg, #3b152a 0%, #a93f6a 48%, #ffd1e3 100%);
+      --glow: rgba(214, 79, 132, .46);
+    }
+    .holo-card-scene[data-theme="kimi"] {
+      --accent: #2b7a9b;
+      --bg-grad: linear-gradient(155deg, #102a3b 0%, #266c8c 48%, #bceeff 100%);
+      --glow: rgba(45, 160, 210, .46);
+    }
+    .holo-card-scene[data-theme="glm"] {
+      --accent: #227c68;
+      --bg-grad: linear-gradient(155deg, #0d2e28 0%, #1d7561 48%, #bbf2e3 100%);
+      --glow: rgba(34, 165, 134, .46);
+    }
+    .holo-card-scene[data-theme="grok"] {
+      --accent: #3d3c4e;
+      --bg-grad: linear-gradient(155deg, #121218 0%, #383848 52%, #d5d4e2 100%);
+      --glow: rgba(110, 108, 138, .46);
+    }
+    .holo-card-scene[data-theme="qwen"] {
+      --accent: #6749cd;
+      --bg-grad: linear-gradient(155deg, #25174e 0%, #6143c9 48%, #d7cbff 100%);
+      --glow: rgba(115, 82, 232, .48);
+    }
+    .holo-card-scene[data-theme="mimo"] {
+      --accent: #d95d43;
+      --bg-grad: linear-gradient(155deg, #421d15 0%, #d45b42 48%, #ffd8cc 100%);
+      --glow: rgba(235, 102, 74, .46);
+    }
+    .holo-card-scene[data-theme="ernie"] {
+      --accent: #295ec9;
+      --bg-grad: linear-gradient(155deg, #11224d 0%, #2758bd 48%, #c7dcff 100%);
+      --glow: rgba(56, 114, 232, .46);
+    }
+
+    .holo-card-scene[data-theme="minimax"] {
+      --accent: #b04177;
+      --bg-grad: linear-gradient(155deg, #37162c 0%, #b6547c 49%, #ffdcce 100%);
+      --glow: rgba(231, 93, 140, .44);
+    }
+
+    /* Layer 0: Base Card Frame */
+    .holo-bg {
+      position: absolute;
+      inset: 0;
+      border-radius: 22px;
+      background: var(--bg-grad);
+      border: 2px solid rgba(255,255,255,.72);
+      overflow: hidden;
+      transform: translateZ(0px);
+    }
+    .holo-bg::before {
+      content: "";
+      position: absolute;
+      inset: -30%;
+      background:
+        radial-gradient(circle at calc(50% + var(--px, 0) * 28%) calc(34% + var(--py, 0) * 22%), rgba(255,255,255,.52), transparent 44%),
+        repeating-radial-gradient(circle at 50% 34%, transparent 0 22px, rgba(255,255,255,.08) 22px 23px);
+      transform: translate3d(calc(var(--px, 0) * 12px), calc(var(--py, 0) * 12px), 0);
+    }
+
+    /* Layer 1: True Lenticular Ridges + Holographic Prismatic Foil (光栅全息层) */
+    .holo-lenticular {
+      position: absolute;
+      inset: 0;
+      border-radius: 22px;
+      pointer-events: none;
+      overflow: hidden;
+      transform: translateZ(14px);
+      opacity: var(--foil-opacity, .72);
+    }
+    .holo-lenticular::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background-image:
+        repeating-linear-gradient(
+          90deg,
+          rgba(255,255,255,.18) 0px,
+          rgba(255,255,255,.02) 1.5px,
+          rgba(0,0,0,.09) 3px,
+          transparent 4.5px
+        ),
+        linear-gradient(
+          calc(112deg + var(--px, 0) * 62deg),
+          transparent 10%,
+          rgba(255, 118, 214, .46) 28%,
+          rgba(116, 235, 255, .52) 44%,
+          rgba(255, 240, 140, .48) 58%,
+          rgba(162, 132, 255, .50) 74%,
+          transparent 90%
+        );
+      background-size: 100% 100%, 240% 240%;
+      background-position: 0 0, calc(50% + var(--px, 0) * 52%) calc(50% + var(--py, 0) * 42%);
+      mix-blend-mode: color-dodge;
+    }
+    .holo-lenticular::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(
+        circle at calc(50% + var(--px, 0) * 55%) calc(45% + var(--py, 0) * 55%),
+        rgba(255,255,255,.58) 0%,
+        rgba(255,255,255,.16) 24%,
+        transparent 58%
+      );
+      mix-blend-mode: overlay;
+    }
+
+    /* Layer 2: TRUE TRANSPARENT SILHOUETTE POP-OUT (head & hair physically break out of top frame!) */
+    .holo-popout-art {
+      position: absolute;
+      left: -14px;
+      right: -14px;
+      top: -42px;
+      height: 368px;
+      pointer-events: none;
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      transform-style: preserve-3d;
+      transform:
+        translateZ(48px)
+        translate3d(calc(var(--px, 0) * -14px), calc(var(--py, 0) * -10px), 0)
+        scale(1.04);
+    }
+    .holo-popout-art img {
+      max-width: 100%;
+      height: 100%;
+      width: auto;
+      object-fit: contain;
+      object-position: top center;
+      display: block;
+      filter: drop-shadow(calc(var(--px, 0) * 14px) calc(16px + var(--py, 0) * 10px) 18px rgba(18, 10, 42, .42));
+      transition: filter .14s ease-out;
+    }
+    /* For user-uploaded opaque photos, softly frame them while still popping out */
+    .holo-popout-art.is-custom {
+      left: 10px;
+      right: 10px;
+      top: -22px;
+      height: 320px;
+      border-radius: 18px;
+      overflow: hidden;
+      border: 2px solid rgba(255,255,255,.78);
+      box-shadow: 0 18px 34px rgba(18, 10, 42, .34);
+    }
+    .holo-popout-art.is-custom img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center 15%;
+      filter: none;
+    }
+
+    /* Layer 3: Top Floating Serial + Out-of-Frame 3D Prism Badge */
+    .holo-top-meta {
+      position: absolute;
+      top: 12px;
+      left: 14px;
+      right: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      pointer-events: none;
+      transform: translateZ(66px);
+    }
+    .holo-chip {
+      font-size: .7rem;
+      font-weight: 700;
+      letter-spacing: .07em;
+      padding: 4px 9px;
+      border-radius: 999px;
+      background: rgba(18, 12, 36, .64);
+      color: #fff;
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(255,255,255,.36);
+    }
+    .holo-prism-badge {
+      position: absolute;
+      right: -12px;
+      top: 244px;
+      width: 60px;
+      height: 60px;
+      border-radius: 16px;
+      background: linear-gradient(140deg, #ffffff, #f2ecff);
+      border: 2px solid #fff;
+      box-shadow: 0 14px 28px var(--glow), 0 4px 10px rgba(0,0,0,.18);
+      display: grid;
+      place-items: center;
+      text-align: center;
+      color: var(--accent);
+      transform:
+        translateZ(76px)
+        translate3d(calc(var(--px, 0) * -15px), calc(var(--py, 0) * -10px), 0);
+      pointer-events: none;
+    }
+    .holo-prism-badge strong { font-size: 1.02rem; line-height: 1; display: block; }
+    .holo-prism-badge span { font-size: .61rem; font-weight: 700; letter-spacing: .06em; opacity: .82; display: block; margin-top: 2px; }
+
+    /* Layer 4: Floating Glass Info Deck */
+    .holo-info-deck {
+      position: absolute;
+      left: 10px;
+      right: 10px;
+      bottom: 10px;
+      border-radius: 16px;
+      padding: 12px 13px 11px;
+      background: rgba(255, 255, 255, .94);
+      backdrop-filter: blur(14px);
+      border: 1px solid rgba(255,255,255,.96);
+      box-shadow: 0 10px 24px rgba(24, 14, 52, .16);
+      display: grid;
+      gap: 6px;
+      transform: translateZ(60px);
+    }
+    .holo-info-deck h2 { font-size: 1.15rem; letter-spacing: -.02em; display: flex; align-items: baseline; gap: 7px; }
+    .holo-info-deck h2 span { font-size: .72rem; font-weight: 650; color: var(--accent); text-transform: uppercase; letter-spacing: .05em; }
+    .holo-info-deck p { font-size: .78rem; color: var(--muted); line-height: 1.42; }
+    .holo-deck-actions { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
+    .holo-deck-actions .btn { min-height: 32px; padding: 5px 10px; font-size: .78rem; }
+    .holo-deck-actions .btn.primary { flex: 1; background: var(--accent); border-color: var(--accent); }
+
+    .holo-card-back {
+      --foil: #fff5d8;
+      transform: rotateY(180deg);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 13px 17px 20px;
+      overflow: hidden;
+      color: #fffbef;
+      text-align: center;
+      background:
+        radial-gradient(circle at 50% 31%, #fff6c953, transparent 35%),
+        repeating-radial-gradient(circle at 50% 31%, transparent 0 13px, #fff8dc13 13.5px 14px),
+        linear-gradient(150deg, #ffffff25, transparent 48%, #0a081661),
+        color-mix(in srgb, var(--accent) 82%, #141529);
+      border: 1px solid var(--foil);
+      box-shadow: 0 12px 30px #20163830, inset 0 0 18px #10102038;
+    }
+    .holo-card-back::before {
+      content: "";
+      position: absolute;
+      inset: 7px;
+      border: 1px solid #fff5d885;
+      border-radius: 15px;
+      outline: 1px solid #fff5d82e;
+      outline-offset: 3px;
+      pointer-events: none;
+    }
+    .archive-top {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font: 600 10px/1.2 ui-monospace, monospace;
+      letter-spacing: .17em;
+      color: var(--foil);
+    }
+    .archive-top .icon-button {
+      position: relative;
+      z-index: 2;
+      color: inherit;
+      width: 30px;
+      height: 30px;
+      padding: 0;
+    }
+    .archive-top .icon-button:hover { background: #ffffff22; }
+    .archive-top .icon { width: 16px; height: 16px; }
+    .archive-crest {
+      position: relative;
+      flex: 0 0 118px;
+      width: 118px;
+      margin: 17px 0 12px;
+      filter: drop-shadow(0 2px 0 #9b7040) drop-shadow(0 6px 7px #120b234d);
+    }
+    .archive-crest i {
+      position: absolute;
+      inset: 0 39% 50%;
+      transform-origin: bottom center;
+      transform: rotate(var(--angle));
+      background: linear-gradient(110deg, #fff 25%, var(--foil) 50%, #deba7f 51%, #fff9e6 80%);
+      clip-path: polygon(50% 0, 100% 52%, 50% 92%, 0 52%);
+    }
+    [data-theme="codex"] .archive-crest i:nth-child(3n + 1) {
+      clip-path: polygon(50% 0, 92% 74%, 50% 100%, 8% 74%);
+    }
+    [data-theme="codex"] .archive-crest i:not(:nth-child(3n + 1)) { scale: .65; }
+    [data-theme="opus"] .archive-crest i {
+      inset-inline: 43%;
+      border-radius: 60% 60% 15% 15%;
+      clip-path: none;
+      rotate: 9deg;
+    }
+    [data-theme="gemini"] .archive-crest i { inset-inline: 31%; }
+    [data-theme="gemini"] .archive-crest i:nth-child(even) { display: none; }
+    [data-theme="fable"] .archive-crest i, [data-theme="ernie"] .archive-crest i {
+      clip-path: none;
+      border-radius: 100% 0;
+      inset-inline: 41%;
+    }
+    [data-theme="ernie"] .archive-crest i:nth-child(odd) { scale: .56; }
+    [data-theme="kimi"] .archive-crest i { rotate: 18deg; }
+    [data-theme="glm"] .archive-crest i { clip-path: polygon(0 14%, 100% 0, 100% 64%, 0 82%); }
+    [data-theme="grok"] .archive-crest i { inset-inline: 43%; rotate: -25deg; }
+    [data-theme="mimo"] .archive-crest i { clip-path: ellipse(45% 48%); }
+    [data-theme="deepseek"] .archive-crest i:nth-child(odd),
+    [data-theme="grok"] .archive-crest i:nth-child(odd),
+    [data-theme="mimo"] .archive-crest i:nth-child(odd) { scale: .62; }
+    .holo-card-back h2 {
+      max-width: 100%;
+      font: 500 38px/1.2 Georgia, "Songti SC", serif;
+      letter-spacing: -.025em;
+      text-shadow: 0 2px 5px #10102033;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+      overflow: hidden;
+    }
+    .archive-story {
+      max-width: 19em;
+      margin: 6px 6px 0;
+      font: 500 14px/1.55 "Songti SC", "STSong", serif;
+      text-wrap: balance;
+      display: -webkit-box;
+      -webkit-line-clamp: 3;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .archive-depth {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      gap: 3px;
+      align-items: center;
+      margin: auto 0;
+      color: var(--foil);
+      font-size: 12px;
+    }
+    .archive-depth span { margin-right: 6px; letter-spacing: .08em; }
+    .archive-depth button {
+      padding: 0 8px;
+      min-width: 34px;
+      height: 29px;
+      border-radius: 7px;
+      border: 1px solid #fff5d854;
+      color: inherit;
+      background: #10091c20;
+      font-size: inherit;
+    }
+    .archive-depth button:hover { border-color: var(--foil); }
+    .archive-depth button[aria-pressed="true"] {
+      color: color-mix(in srgb, var(--accent) 65%, #121025);
+      background: var(--foil);
+      font-weight: 700;
+      box-shadow: 0 2px 7px #18132338;
+    }
+    .archive-footer {
+      font-size: 10px;
+      line-height: 1.6;
+      color: #fffaf0dc;
+      text-wrap: balance;
+    }
+    .archive-footer::before {
+      content: "✦";
+      display: block;
+      margin: 0 auto 6px;
+      width: 124px;
+      color: var(--foil);
+      background: linear-gradient(90deg, transparent, #fff8, transparent 45% 55%, #fff8, transparent) center/100% 1px no-repeat;
+    }
+    .archive-footer b { margin-right: .65em; color: var(--foil); letter-spacing: .12em; }
+    .archive-return {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      border: 0;
+      background: transparent;
+      border-radius: inherit;
+    }
+    .archive-return:focus-visible { outline: 2px solid white; outline-offset: -6px; }
+    @media (prefers-reduced-motion: no-preference) {
+      .is-flipped .archive-return {
+        background: linear-gradient(115deg, transparent 38%, #fffbdd30, transparent 62%) 0 0/300% 100%;
+        animation: archive-glint .65s .28s ease-out both;
+      }
+      @keyframes archive-glint {
+        from { background-position-x: 100%; }
+        to { background-position-x: 0%; }
+      }
+    }
+
+    .card-mode-switch {
+      display: inline-flex;
+      padding: 4px;
+      gap: 3px;
+      border: 1px solid #e6dff4;
+      border-radius: 10px;
+      background: #f5f1fb;
+    }
+    .card-mode-button {
+      border: 0;
+      border-radius: 7px;
+      padding: 7px 12px;
+      min-height: 34px;
+      background: transparent;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .card-mode-button[aria-pressed="true"] {
+      color: #6147ad;
+      background: #fff;
+      font-weight: 650;
+      box-shadow: 0 1px 4px #37205816;
+    }
+    .plain-3d-mode .holo-lenticular { display: none; }
+    .lenticular-mode .holo-card-scene { touch-action: pan-y; }
+    .lenticular-mode .holo-card-face:focus-visible { outline: 3px solid #aa93e9; outline-offset: 5px; }
+    .lenticular-mode .holo-tilt { clip-path: inset(0 round 22px); }
+    .lenticular-mode .holo-popout-art {
+      top: 14px; left: 8px; right: 8px; height: calc(100% - 136px);
+      overflow: hidden; border-radius: 13px; transform: translateZ(10px);
+    }
+    .lenticular-mode .holo-prism-badge {
+      right: 14px; top: 244px; width: 49px; height: 49px;
+      transform: translateZ(13px);
+    }
+    .lenticular-mode .holo-top-meta, .lenticular-mode .holo-info-deck { transform: translateZ(14px); }
+    .plain-3d-mode [data-theme="codex"] .holo-popout-art:not(.is-custom) img {
+      max-width: none; flex: 0 0 auto;
+    }
+    .expression-art img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      visibility: hidden;
+    }
+    [data-expression="standard"] .expression-art [data-frame="standard"],
+    [data-expression="left"] .expression-art [data-frame="left"],
+    [data-expression="right"] .expression-art [data-frame="right"] { visibility: visible; }
+    .expression-ridges {
+      position: absolute;
+      inset: 27px 3px 0;
+      border-radius: 18px;
+      background: repeating-linear-gradient(90deg, #ffffff59 0 1px, #19101d3d 1px 2px, transparent 2px 6px);
+      mask-image: linear-gradient(90deg, transparent, #000 30% 70%, transparent);
+      background-position-x: calc(var(--px, 0) * 12px);
+      mix-blend-mode: soft-light;
+      opacity: calc(.07 + abs(var(--px, 0)) * .29);
+    }
+    .holo-card-scene[data-theme="codex"] {
+      --accent: #228b70;
+      --bg-grad: linear-gradient(155deg, #092a27 0%, #206e63 55%, #98e5ca 100%);
+      --glow: rgba(64, 216, 170, .45);
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .holo-card-flipper, .holo-card-face, .holo-tilt, .holo-popout-art img { transition: none; }
+    }
+    .art-credit {
+      text-align: center;
+      font-size: .76rem;
+      color: var(--dim);
+      padding: 10px 0 4px;
+      border-top: 1px solid var(--rule);
+    }
+
+    /* Diff highlighting */
+    .diff-line-add { color: #1d7a4c; }
+    .diff-line-del { color: #a73549; }
+    .diff-line-hdr { color: #6e6b82; font-weight: 600; }
+  </style>
+  <link rel="stylesheet" href="/harness.css">
+  <link rel="stylesheet" href="/assets/sky.css">
+  <script defer src="/pixel-office.js"></script>
+  <script defer src="/workbench.js"></script>
+  <script defer src="/app.js"></script>
+</head>
+<body>
+<!-- @lobehub/icons-static-svg 1.107.0
+MIT License
+
+Copyright (c) 2023 LobeHub
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+-->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="brand-openai" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd"><path d="M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z"></path></symbol>
+<symbol id="brand-anthropic" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd"><path d="M13.827 3.52h3.603L24 20h-3.603l-6.57-16.48zm-7.258 0h3.767L16.906 20h-3.674l-1.343-3.461H5.017l-1.344 3.46H0L6.57 3.522zm4.132 9.959L8.453 7.687 6.205 13.48H10.7z"></path></symbol>
+<symbol id="brand-google" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd"><path d="M23 12.245c0-.905-.075-1.565-.236-2.25h-10.54v4.083h6.186c-.124 1.014-.797 2.542-2.294 3.569l-.021.136 3.332 2.53.23.022C21.779 18.417 23 15.593 23 12.245z"></path><path d="M12.225 23c3.03 0 5.574-.978 7.433-2.665l-3.542-2.688c-.948.648-2.22 1.1-3.891 1.1a6.745 6.745 0 01-6.386-4.572l-.132.011-3.465 2.628-.045.124C4.043 20.531 7.835 23 12.225 23z"></path><path d="M5.84 14.175A6.65 6.65 0 015.463 12c0-.758.138-1.491.361-2.175l-.006-.147-3.508-2.67-.115.054A10.831 10.831 0 001 12c0 1.772.436 3.447 1.197 4.938l3.642-2.763z"></path><path d="M12.225 5.253c2.108 0 3.529.892 4.34 1.638l3.167-3.031C17.787 2.088 15.255 1 12.225 1 7.834 1 4.043 3.469 2.197 7.062l3.63 2.763a6.77 6.77 0 016.398-4.572z"></path></symbol>
+<symbol id="brand-deepseek" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd"><path d="M23.748 4.482c-.254-.124-.364.113-.512.234-.051.039-.094.09-.137.136-.372.397-.806.657-1.373.626-.829-.046-1.537.214-2.163.848-.133-.782-.575-1.248-1.247-1.548-.352-.156-.708-.311-.955-.65-.172-.241-.219-.51-.305-.774-.055-.16-.11-.323-.293-.35-.2-.031-.278.136-.356.276-.313.572-.434 1.202-.422 1.84.027 1.436.633 2.58 1.838 3.393.137.093.172.187.129.323-.082.28-.18.552-.266.833-.055.179-.137.217-.329.14a5.526 5.526 0 01-1.736-1.18c-.857-.828-1.631-1.742-2.597-2.458a11.365 11.365 0 00-.689-.471c-.985-.957.13-1.743.388-1.836.27-.098.093-.432-.779-.428-.872.004-1.67.295-2.687.684a3.055 3.055 0 01-.465.137 9.597 9.597 0 00-2.883-.102c-1.885.21-3.39 1.102-4.497 2.623C.082 8.606-.231 10.684.152 12.85c.403 2.284 1.569 4.175 3.36 5.653 1.858 1.533 3.997 2.284 6.438 2.14 1.482-.085 3.133-.284 4.994-1.86.47.234.962.327 1.78.397.63.059 1.236-.03 1.705-.128.735-.156.684-.837.419-.961-2.155-1.004-1.682-.595-2.113-.926 1.096-1.296 2.746-2.642 3.392-7.003.05-.347.007-.565 0-.845-.004-.17.035-.237.23-.256a4.173 4.173 0 001.545-.475c1.396-.763 1.96-2.015 2.093-3.517.02-.23-.004-.467-.247-.588zM11.581 18c-2.089-1.642-3.102-2.183-3.52-2.16-.392.024-.321.471-.235.763.09.288.207.486.371.739.114.167.192.416-.113.603-.673.416-1.842-.14-1.897-.167-1.361-.802-2.5-1.86-3.301-3.307-.774-1.393-1.224-2.887-1.298-4.482-.02-.386.093-.522.477-.592a4.696 4.696 0 011.529-.039c2.132.312 3.946 1.265 5.468 2.774.868.86 1.525 1.887 2.202 2.891.72 1.066 1.494 2.082 2.48 2.914.348.292.625.514.891.677-.802.09-2.14.11-3.054-.614zm1-6.44a.306.306 0 01.415-.287.302.302 0 01.2.288.306.306 0 01-.31.307.303.303 0 01-.304-.308zm3.11 1.596c-.2.081-.399.151-.59.16a1.245 1.245 0 01-.798-.254c-.274-.23-.47-.358-.552-.758a1.73 1.73 0 01.016-.588c.07-.327-.008-.537-.239-.727-.187-.156-.426-.199-.688-.199a.559.559 0 01-.254-.078c-.11-.054-.2-.19-.114-.358.028-.054.16-.186.192-.21.356-.202.767-.136 1.146.016.352.144.618.408 1.001.782.391.451.462.576.685.914.176.265.336.537.445.848.067.195-.019.354-.25.452z"></path></symbol>
+<symbol id="brand-moonshot" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd"><path d="M1.052 16.916l9.539 2.552a21.007 21.007 0 00.06 2.033l5.956 1.593a11.997 11.997 0 01-5.586.865l-.18-.016-.044-.004-.084-.009-.094-.01a11.605 11.605 0 01-.157-.02l-.107-.014-.11-.016a11.962 11.962 0 01-.32-.051l-.042-.008-.075-.013-.107-.02-.07-.015-.093-.019-.075-.016-.095-.02-.097-.023-.094-.022-.068-.017-.088-.022-.09-.024-.095-.025-.082-.023-.109-.03-.062-.02-.084-.025-.093-.028-.105-.034-.058-.019-.08-.026-.09-.031-.066-.024a6.293 6.293 0 01-.044-.015l-.068-.025-.101-.037-.057-.022-.08-.03-.087-.035-.088-.035-.079-.032-.095-.04-.063-.028-.063-.027a5.655 5.655 0 01-.041-.018l-.066-.03-.103-.047-.052-.024-.096-.046-.062-.03-.084-.04-.086-.044-.093-.047-.052-.027-.103-.055-.057-.03-.058-.032a6.49 6.49 0 01-.046-.026l-.094-.053-.06-.034-.051-.03-.072-.041-.082-.05-.093-.056-.052-.032-.084-.053-.061-.039-.079-.05-.07-.047-.053-.035a7.785 7.785 0 01-.054-.036l-.044-.03-.044-.03a6.066 6.066 0 01-.04-.028l-.057-.04-.076-.054-.069-.05-.074-.054-.056-.042-.076-.057-.076-.059-.086-.067-.045-.035-.064-.052-.074-.06-.089-.073-.046-.039-.046-.039a7.516 7.516 0 01-.043-.037l-.045-.04-.061-.053-.07-.062-.068-.06-.062-.058-.067-.062-.053-.05-.088-.084a13.28 13.28 0 01-.099-.097l-.029-.028-.041-.042-.069-.07-.05-.051-.05-.053a6.457 6.457 0 01-.168-.179l-.08-.088-.062-.07-.071-.08-.042-.049-.053-.062-.058-.068-.046-.056a7.175 7.175 0 01-.027-.033l-.045-.055-.066-.082-.041-.052-.05-.064-.02-.025a11.99 11.99 0 01-1.44-2.402zm-1.02-5.794l11.353 3.037a20.468 20.468 0 00-.469 2.011l10.817 2.894a12.076 12.076 0 01-1.845 2.005L.657 15.923l-.016-.046-.035-.104a11.965 11.965 0 01-.05-.153l-.007-.023a11.896 11.896 0 01-.207-.741l-.03-.126-.018-.08-.021-.097-.018-.081-.018-.09-.017-.084-.018-.094c-.026-.141-.05-.283-.071-.426l-.017-.118-.011-.083-.013-.102a12.01 12.01 0 01-.019-.161l-.005-.047a12.12 12.12 0 01-.034-2.145zm1.593-5.15l11.948 3.196c-.368.605-.705 1.231-1.01 1.875l11.295 3.022c-.142.82-.368 1.612-.668 2.365l-11.55-3.09L.124 10.26l.015-.1.008-.049.01-.067.015-.087.018-.098c.026-.148.056-.295.088-.442l.028-.124.02-.085.024-.097c.022-.09.045-.18.07-.268l.028-.102.023-.083.03-.1.025-.082.03-.096.026-.082.031-.095a11.896 11.896 0 011.01-2.232zm4.442-4.4L17.352 4.59a20.77 20.77 0 00-1.688 1.721l7.823 2.093c.267.852.442 1.744.513 2.665L2.106 5.213l.045-.065.027-.04.04-.055.046-.065.055-.076.054-.072.064-.086.05-.065.057-.073.055-.07.06-.074.055-.069.065-.077.054-.066.066-.077.053-.06.072-.082.053-.06.067-.074.054-.058.073-.078.058-.06.063-.067.168-.17.1-.098.059-.056.076-.071a12.084 12.084 0 012.272-1.677zM12.017 0h.097l.082.001.069.001.054.002.068.002.046.001.076.003.047.002.06.003.054.002.087.005.105.007.144.011.088.007.044.004.077.008.082.008.047.005.102.012.05.006.108.014.081.01.042.006.065.01.207.032.07.012.065.011.14.026.092.018.11.022.046.01.075.016.041.01L14.7.3l.042.01.065.015.049.012.071.017.096.024.112.03.113.03.113.032.05.015.07.02.078.024.073.023.05.016.05.016.076.025.099.033.102.036.048.017.064.023.093.034.11.041.116.045.1.04.047.02.06.024.041.018.063.026.04.018.057.025.11.048.1.046.074.035.075.036.06.028.092.046.091.045.102.052.053.028.049.026.046.024.06.033.041.022.052.029.088.05.106.06.087.051.057.034.053.032.096.059.088.055.098.062.036.024.064.041.084.056.04.027.062.042.062.043.023.017c.054.037.108.075.161.114l.083.06.065.048.056.043.086.065.082.064.04.03.05.041.086.069.079.065.085.071c.712.6 1.353 1.283 1.909 2.031L7.222.994l.062-.027.065-.028.081-.034.086-.035c.113-.045.227-.09.341-.131l.096-.035.093-.033.084-.03.096-.031c.087-.03.176-.058.264-.085l.091-.027.086-.025.102-.03.085-.023.1-.026L9.04.37l.09-.023.091-.022.095-.022.09-.02.098-.021.091-.02.095-.018.092-.018.1-.018.091-.016.098-.017.092-.014.097-.015.092-.013.102-.013.091-.012.105-.012.09-.01.105-.01c.093-.01.186-.018.28-.024l.106-.008.09-.005.11-.006.093-.004.1-.004.097-.002.099-.002.197-.002z"></path></symbol>
+<symbol id="brand-zhipu" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd"><path d="M11.991 23.503a.24.24 0 00-.244.248.24.24 0 00.244.249.24.24 0 00.245-.249.24.24 0 00-.22-.247l-.025-.001zM9.671 5.365a1.697 1.697 0 011.099 2.132l-.071.172-.016.04-.018.054c-.07.16-.104.32-.104.498-.035.71.47 1.279 1.186 1.314h.366c1.309.053 2.338 1.173 2.286 2.523-.052 1.332-1.152 2.38-2.478 2.327h-.174c-.715.018-1.274.64-1.239 1.368 0 .124.018.23.053.337.209.373.54.658.96.8.75.23 1.517-.125 1.9-.782l.018-.035c.402-.64 1.17-.96 1.92-.711.854.284 1.378 1.226 1.099 2.167a1.661 1.661 0 01-2.077 1.102 1.711 1.711 0 01-.907-.711l-.017-.035c-.2-.323-.463-.58-.851-.711l-.056-.018a1.646 1.646 0 00-1.954.746 1.66 1.66 0 01-1.065.764 1.677 1.677 0 01-1.989-1.279c-.209-.906.332-1.83 1.257-2.043a1.51 1.51 0 01.296-.035h.018c.68-.071 1.151-.622 1.116-1.333a1.307 1.307 0 00-.227-.693 2.515 2.515 0 01-.366-1.403 2.39 2.39 0 01.366-1.208c.14-.195.21-.444.227-.693.018-.71-.506-1.261-1.186-1.332l-.07-.018a1.43 1.43 0 01-.299-.07l-.05-.019a1.7 1.7 0 01-1.047-2.114 1.68 1.68 0 012.094-1.101zm-5.575 10.11c.26-.264.639-.367.994-.27.355.096.633.379.728.74.095.362-.007.748-.267 1.013-.402.41-1.053.41-1.455 0a1.062 1.062 0 010-1.482zm14.845-.294c.359-.09.738.024.992.297.254.274.344.665.237 1.025-.107.36-.396.634-.756.718-.551.128-1.1-.22-1.23-.781a1.05 1.05 0 01.757-1.26zm-.064-4.39c.314.32.49.753.49 1.206 0 .452-.176.886-.49 1.206-.315.32-.74.5-1.185.5-.444 0-.87-.18-1.184-.5a1.727 1.727 0 010-2.412 1.654 1.654 0 012.369 0zm-11.243.163c.364.484.447 1.128.218 1.691a1.665 1.665 0 01-2.188.923c-.855-.36-1.26-1.358-.907-2.228a1.68 1.68 0 011.33-1.038c.593-.08 1.183.169 1.547.652zm11.545-4.221c.368 0 .708.2.892.524.184.324.184.724 0 1.048a1.026 1.026 0 01-.892.524c-.568 0-1.03-.47-1.03-1.048 0-.579.462-1.048 1.03-1.048zm-14.358 0c.368 0 .707.2.891.524.184.324.184.724 0 1.048a1.026 1.026 0 01-.891.524c-.569 0-1.03-.47-1.03-1.048 0-.579.461-1.048 1.03-1.048zm10.031-1.475c.925 0 1.675.764 1.675 1.706s-.75 1.705-1.675 1.705-1.674-.763-1.674-1.705c0-.942.75-1.706 1.674-1.706zm-2.626-.684c.362-.082.653-.356.761-.718a1.062 1.062 0 00-.238-1.028 1.017 1.017 0 00-.996-.294c-.547.14-.881.7-.752 1.257.13.558.675.907 1.225.783zm0 16.876c.359-.087.644-.36.75-.72a1.062 1.062 0 00-.237-1.019 1.018 1.018 0 00-.985-.301 1.037 1.037 0 00-.762.717c-.108.361-.017.754.239 1.028.245.263.606.377.953.305l.043-.01zM17.19 3.5a.631.631 0 00.628-.64c0-.355-.279-.64-.628-.64a.631.631 0 00-.628.64c0 .355.28.64.628.64zm-10.38 0a.631.631 0 00.628-.64c0-.355-.28-.64-.628-.64a.631.631 0 00-.628.64c0 .355.279.64.628.64zm-5.182 7.852a.631.631 0 00-.628.64c0 .354.28.639.628.639a.63.63 0 00.627-.606l.001-.034a.62.62 0 00-.628-.64zm5.182 9.13a.631.631 0 00-.628.64c0 .355.279.64.628.64a.631.631 0 00.628-.64c0-.355-.28-.64-.628-.64zm10.38.018a.631.631 0 00-.628.64c0 .355.28.64.628.64a.631.631 0 00.628-.64c0-.355-.279-.64-.628-.64zm5.182-9.148a.631.631 0 00-.628.64c0 .354.279.639.628.639a.631.631 0 00.628-.64c0-.355-.28-.64-.628-.64zm-.384-4.992a.24.24 0 00.244-.249.24.24 0 00-.244-.249.24.24 0 00-.244.249c0 .142.122.249.244.249zM11.991.497a.24.24 0 00.245-.248A.24.24 0 0011.99 0a.24.24 0 00-.244.249c0 .133.108.236.223.247l.021.001zM2.011 6.36a.24.24 0 00.245-.249.24.24 0 00-.244-.249.24.24 0 00-.244.249.24.24 0 00.244.249zm0 11.263a.24.24 0 00-.243.248.24.24 0 00.244.249.24.24 0 00.244-.249.252.252 0 00-.244-.248zm19.995-.018a.24.24 0 00-.245.248.24.24 0 00.245.25.24.24 0 00.244-.25.252.252 0 00-.244-.248z"></path></symbol>
+<symbol id="brand-xai" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd"><path d="M6.469 8.776L16.512 23h-4.464L2.005 8.776H6.47zm-.004 7.9l2.233 3.164L6.467 23H2l4.465-6.324zM22 2.582V23h-3.659V7.764L22 2.582zM22 1l-9.952 14.095-2.233-3.163L17.533 1H22z"></path></symbol>
+<symbol id="brand-qwen" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd"><path d="M19.713 2.825h-5.907c0-.251-.066-.503-.196-.728L12.819.728A1.46 1.46 0 0 0 11.559 0h-1.58c-.52 0-1 .275-1.26.728l-2.42 4.19a1.45 1.45 0 0 0 0 1.453l.791 1.37c.26.448.74.727 1.26.727h11.36c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451l-.79-1.37a1.46 1.46 0 0 0-1.26-.728zM.195 9.905l2.951 5.115a1.46 1.46 0 0 0-.531.531l-.791 1.37a1.45 1.45 0 0 0 0 1.452l.79 1.37c.26.448.74.727 1.26.727h4.84c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451L5.086 7.083a1.46 1.46 0 0 0-1.26-.728h-1.58c-.52 0-1 .276-1.26.728l-.79 1.37a1.45 1.45 0 0 0 0 1.452m15.888 13.367 2.951-5.115c.217.125.469.196.728.196h1.582c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451l-2.42-4.191a1.46 1.46 0 0 0-1.259-.728h-1.582c-.52 0-1 .276-1.259.728l-5.678 9.838a1.45 1.45 0 0 0 0 1.452l.79 1.37c.26.448.74.727 1.26.727h1.582c.52 0 1-.275 1.26-.728z"></path></symbol>
+<symbol id="brand-xiaomimimo" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd"><path d="M.958 15.936a.459.459 0 01.459.44v2.729a.46.46 0 01-.918 0v-2.729a.459.459 0 01.459-.44zm4.814-2.035a.46.46 0 01.553.45v4.754a.458.458 0 11-.918 0V15.48L3.74 17.202a.462.462 0 01-.655.016.462.462 0 01-.065-.082L.628 14.67a.459.459 0 01.658-.637l2.124 2.187 2.127-2.188a.46.46 0 01.235-.13zm2.068.004a.46.46 0 01.458.445v4.755a.46.46 0 01-.458.458.459.459 0 01-.458-.458V14.35a.459.459 0 01.458-.445zm1.973 2.014a.46.46 0 01.46.457v2.729a.46.46 0 01-.784.324.46.46 0 01-.134-.324v-2.729a.46.46 0 01.458-.458zm.002-2.045a.458.458 0 01.328.157l2.127 2.19 2.125-2.19a.459.459 0 01.784.318v4.756a.46.46 0 01-.455.458.46.46 0 01-.458-.458V15.48l-1.667 1.723a.46.46 0 01-.65.008l-.005-.005c0-.002-.002-.002-.004-.003l-2.455-2.534a.46.46 0 01-.008-.667.461.461 0 01.338-.128zm6.797 1.206a.46.46 0 01.53.651A1.966 1.966 0 0019.81 18.4a.462.462 0 01.623.18.46.46 0 01-.181.624 2.863 2.863 0 01-1.38.353l-.142-.004a2.88 2.88 0 01-2.393-4.263.461.461 0 01.274-.21zm.864-.931a2.884 2.884 0 013.915 3.914.46.46 0 01-.402.24l-.057-.004a.458.458 0 01-.164-.055.46.46 0 01-.182-.622 1.967 1.967 0 00-2.669-2.67.459.459 0 11-.441-.803zM9.59 6.368c1.481 0 1.696 1.202 1.696 1.654v2.648h-.917v-.432c-.26.346-.792.535-1.36.535-.133 0-1.289-.03-1.384-1.136-.082-.932.675-1.61 2.053-1.61h.691c0-.563-.367-.886-.983-.886-.44.013-.864.174-1.2.458l-.36-.664c.484-.379 1.012-.567 1.764-.567zm4.427.1c1.263 0 2.082.97 2.083 2.15 0 1.181-.824 2.154-2.083 2.154-1.26 0-2.084-.972-2.084-2.152 0-1.18.82-2.153 2.084-2.153zm6.801.015c.68 0 1.202.465 1.197 1.548v2.642H21.1V8.29c0-.312-.002-.98-.63-.98s-.628.667-.628.838v2.524h-.89V8.148c0-.17-.001-.838-.63-.838-.628 0-.628.668-.628.98v2.383h-.917v-4.03h.917V7a1.22 1.22 0 01.947-.516c.398 0 .76.193.982.686a1.321 1.321 0 011.195-.686zm-18.093.872l1.457-1.772H5.32L3.311 8.07l2.14 2.602H4.24L2.725 8.796 1.21 10.672H0L2.138 8.07.13 5.583h1.138l1.458 1.772zm4.149 3.317h-.916V6.644h.916v4.028zm16.99 0h-.916V6.644h.916v4.028zM9.925 8.71c-1.055 0-1.359.412-1.326.742.032.329.324.537.757.537a1.013 1.013 0 001.014-.968l.002-.31h-.447zM14.018 7.3c-.663 0-1.184.487-1.184 1.32 0 .832.52 1.32 1.184 1.32.662 0 1.182-.49 1.182-1.32 0-.832-.52-1.32-1.182-1.32zM6.417 5.001a.568.568 0 01.587.582.588.588 0 01-1.175 0A.57.57 0 016.417 5zm16.991 0a.57.57 0 01.592.582.588.588 0 01-1.174 0 .57.57 0 01.357-.542.572.572 0 01.225-.04z"></path></symbol>
+<symbol id="brand-minimax" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd"><path d="M16.278 2c1.156 0 2.093.927 2.093 2.07v12.501a.74.74 0 00.744.709.74.74 0 00.743-.709V9.099a2.06 2.06 0 012.071-2.049A2.06 2.06 0 0124 9.1v6.561a.649.649 0 01-.652.645.649.649 0 01-.653-.645V9.1a.762.762 0 00-.766-.758.762.762 0 00-.766.758v7.472a2.037 2.037 0 01-2.048 2.026 2.037 2.037 0 01-2.048-2.026v-12.5a.785.785 0 00-.788-.753.785.785 0 00-.789.752l-.001 15.904A2.037 2.037 0 0113.441 22a2.037 2.037 0 01-2.048-2.026V18.04c0-.356.292-.645.652-.645.36 0 .652.289.652.645v1.934c0 .263.142.506.372.638.23.131.514.131.744 0a.734.734 0 00.372-.638V4.07c0-1.143.937-2.07 2.093-2.07zm-5.674 0c1.156 0 2.093.927 2.093 2.07v11.523a.648.648 0 01-.652.645.648.648 0 01-.652-.645V4.07a.785.785 0 00-.789-.78.785.785 0 00-.789.78v14.013a2.06 2.06 0 01-2.07 2.048 2.06 2.06 0 01-2.071-2.048V9.1a.762.762 0 00-.766-.758.762.762 0 00-.766.758v3.8a2.06 2.06 0 01-2.071 2.049A2.06 2.06 0 010 12.9v-1.378c0-.357.292-.646.652-.646.36 0 .653.29.653.646V12.9c0 .418.343.757.766.757s.766-.339.766-.757V9.099a2.06 2.06 0 012.07-2.048 2.06 2.06 0 012.071 2.048v8.984c0 .419.343.758.767.758.423 0 .766-.339.766-.758V4.07c0-1.143.937-2.07 2.093-2.07z"/></symbol>
+<symbol id="brand-baidu" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd"><path d="M8.859 11.735c1.017-1.71 4.059-3.083 6.202.286 1.579 2.284 4.284 4.397 4.284 4.397s2.027 1.601.73 4.684c-1.24 2.956-5.64 1.607-6.005 1.49l-.024-.009s-1.746-.568-3.776-.112c-2.026.458-3.773.286-3.773.286l-.045-.001c-.328-.01-2.38-.187-3.001-2.968-.675-3.028 2.365-4.687 2.592-4.968.226-.288 1.802-1.37 2.816-3.085zm.986 1.738v2.032h-1.64s-1.64.138-2.213 2.014c-.2 1.252.177 1.99.242 2.148.067.157.596 1.073 1.927 1.342h3.078v-7.514l-1.394-.022zm3.588 2.191l-1.44.024v3.956s.064.985 1.44 1.344h3.541v-5.3h-1.528v3.979h-1.46s-.466-.068-.553-.447v-3.556zM9.82 16.715v3.06H8.58s-.863-.045-1.126-1.049c-.136-.445.02-.959.088-1.16.063-.203.353-.671.951-.85H9.82zm9.525-9.036c2.086 0 2.646 2.06 2.646 2.742 0 .688.284 3.597-2.309 3.655-2.595.057-2.704-1.77-2.704-3.08 0-1.374.277-3.317 2.367-3.317zM4.24 6.08c1.523-.135 2.645 1.55 2.762 2.513.07.625.393 3.486-1.975 4-2.364.515-3.244-2.249-2.984-3.544 0 0 .28-2.797 2.197-2.969zm8.847-1.483c.14-1.31 1.69-3.316 2.931-3.028 1.236.285 2.367 1.944 2.137 3.37-.224 1.428-1.345 3.313-3.095 3.082-1.748-.226-2.143-1.823-1.973-3.424zM9.425 1c1.307 0 2.364 1.519 2.364 3.398 0 1.879-1.057 3.4-2.364 3.4s-2.367-1.521-2.367-3.4C7.058 2.518 8.118 1 9.425 1z"></path></symbol>
+<symbol id="brand-claude" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd"><path d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z"></path></symbol>
+<symbol id="brand-gemini" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd"><path d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z"></path></symbol>
+<symbol id="brand-codex" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd"><path clip-rule="evenodd" d="M8.086.457a6.105 6.105 0 013.046-.415c1.333.153 2.521.72 3.564 1.7a.117.117 0 00.107.029c1.408-.346 2.762-.224 4.061.366l.063.03.154.076c1.357.703 2.33 1.77 2.918 3.198.278.679.418 1.388.421 2.126a5.655 5.655 0 01-.18 1.631.167.167 0 00.04.155 5.982 5.982 0 011.578 2.891c.385 1.901-.01 3.615-1.183 5.14l-.182.22a6.063 6.063 0 01-2.934 1.851.162.162 0 00-.108.102c-.255.736-.511 1.364-.987 1.992-1.199 1.582-2.962 2.462-4.948 2.451-1.583-.008-2.986-.587-4.21-1.736a.145.145 0 00-.14-.032c-.518.167-1.04.191-1.604.185a5.924 5.924 0 01-2.595-.622 6.058 6.058 0 01-2.146-1.781c-.203-.269-.404-.522-.551-.821a7.74 7.74 0 01-.495-1.283 6.11 6.11 0 01-.017-3.064.166.166 0 00.008-.074.115.115 0 00-.037-.064 5.958 5.958 0 01-1.38-2.202 5.196 5.196 0 01-.333-1.589 6.915 6.915 0 01.188-2.132c.45-1.484 1.309-2.648 2.577-3.493.282-.188.55-.334.802-.438.286-.12.573-.22.861-.304a.129.129 0 00.087-.087A6.016 6.016 0 015.635 2.31C6.315 1.464 7.132.846 8.086.457zm-.804 7.85a.848.848 0 00-1.473.842l1.694 2.965-1.688 2.848a.849.849 0 001.46.864l1.94-3.272a.849.849 0 00.007-.854l-1.94-3.393zm5.446 6.24a.849.849 0 000 1.695h4.848a.849.849 0 000-1.696h-4.848z"></path></symbol>
+<symbol id="brand-grok" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd"><path d="M9.27 15.29l7.978-5.897c.391-.29.95-.177 1.137.272.98 2.369.542 5.215-1.41 7.169-1.951 1.954-4.667 2.382-7.149 1.406l-2.711 1.257c3.889 2.661 8.611 2.003 11.562-.953 2.341-2.344 3.066-5.539 2.388-8.42l.006.007c-.983-4.232.242-5.924 2.75-9.383.06-.082.12-.164.179-.248l-3.301 3.305v-.01L9.267 15.292M7.623 16.723c-2.792-2.67-2.31-6.801.071-9.184 1.761-1.763 4.647-2.483 7.166-1.425l2.705-1.25a7.808 7.808 0 00-1.829-1A8.975 8.975 0 005.984 5.83c-2.533 2.536-3.33 6.436-1.962 9.764 1.022 2.487-.653 4.246-2.34 6.022-.599.63-1.199 1.259-1.682 1.925l7.62-6.815"></path></symbol>
+<symbol id="brand-kimi" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd"><path d="M21.846 0a1.923 1.923 0 110 3.846H20.15a.226.226 0 01-.227-.226V1.923C19.923.861 20.784 0 21.846 0z"></path><path d="M11.065 11.199l7.257-7.2c.137-.136.06-.41-.116-.41H14.3a.164.164 0 00-.117.051l-7.82 7.756c-.122.12-.302.013-.302-.179V3.82c0-.127-.083-.23-.185-.23H3.186c-.103 0-.186.103-.186.23V19.77c0 .128.083.23.186.23h2.69c.103 0 .186-.102.186-.23v-3.25c0-.069.025-.135.069-.178l2.424-2.406a.158.158 0 01.205-.023l6.484 4.772a7.677 7.677 0 003.453 1.283c.108.012.2-.095.2-.23v-3.06c0-.117-.07-.212-.164-.227a5.028 5.028 0 01-2.027-.807l-5.613-4.064c-.117-.078-.132-.279-.028-.381z"></path></symbol>
+<symbol id="brand-wenxin" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd"><path d="M11.32 1.176a1.4 1.4 0 011.36 0l8.64 4.843c.421.234.68.67.68 1.141v9.68c0 .472-.259.908-.68 1.143l-8.64 4.84a1.4 1.4 0 01-1.36 0l-8.64-4.84A1.31 1.31 0 012 16.84V7.159c0-.471.259-.907.68-1.142l8.64-4.84zm7.42 13.839V8.227L12.002 12 12 19.551l6.059-3.394a1.31 1.31 0 00.68-1.142zM12.68 4.833a1.393 1.393 0 00-1.36 0L5.944 7.846c-.421.235-.68.67-.68 1.142v6.027c0 .47.259.905.68 1.142l2.795 1.566V11.09a1.546 1.546 0 00.221.79 1.527 1.527 0 01-.216-.834l.004-.094.02-.15.018-.084.017-.062.039-.117.062-.142.035-.065.081-.13.094-.122.084-.091.08-.075.125-.1.071-.048.134-.076 5.87-3.29-2.796-1.566z"></path></symbol>
+</defs></svg>
+  <div class="shell">
+    <aside id="sidebar" class="sidebar" aria-label="主导航"></aside>
+    <div class="main-shell">
+      <header id="topbar" class="topbar"></header>
+      <div class="workspace-body">
+        <main id="main" tabindex="-1"></main>
+        <nav id="rail" class="tool-rail" aria-label="Agent Harness 工具"></nav>
+      </div>
+    </div>
+    <aside id="inspector" class="inspector-pane" aria-label="Agent Harness 检视面板" hidden></aside>
+  </div>
+  <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>
