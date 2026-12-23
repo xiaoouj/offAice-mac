@@ -1,0 +1,24 @@
+name: Align R1.11 source tag with its published DMG
+on:
+  push:
+    branches: ['release/r1.11-tag']
+permissions:
+  contents: write
+jobs:
+  align:
+    if: github.repository == 'xiaoouj/offAice-mac'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify DMG digest and correct only the newly created r1.11 tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          target=b13298e898e36d8dab3c91251ad538387bb0e061
+          test "$(gh api "$repo/git/ref/heads/r1" --jq .object.sha)" = "$target"
+          test "$(gh api "$repo/releases/tags/r1.11" --jq '.assets[] | select(.name | endswith(".dmg")) | .digest')" = sha256:0ad937fdde86b672cca008290aba487421af01da69199a2b456a1322665a23cd
+          test "$(gh api "$repo/git/ref/tags/r1.11" --jq .object.sha)" = 9d281c20542144dbf67dab178266d25725d44809
+          gh api -X PATCH "$repo/git/refs/tags/r1.11" -f sha="$target" -F force=true
+          test "$(gh api "$repo/git/ref/tags/r1.11" --jq .object.sha)" = "$target"
