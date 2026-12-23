@@ -1,0 +1,72 @@
+name: Publish AIROOM R1.11
+on:
+  push:
+    branches: ['release/r1.11-arm64']
+permissions:
+  contents: write
+concurrency:
+  group: airoom-r1-11
+  cancel-in-progress: true
+jobs:
+  release:
+    if: github.repository == 'xiaoouj/offAice-mac'
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - name: Check out release source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          ref: b13298e898e36d8dab3c91251ad538387bb0e061
+
+      - name: Install verified Node.js 26.15.0 arm64
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          node_dir="$RUNNER_TEMP/airoom-node"
+          mkdir -p "$node_dir"
+          curl --fail --location --retry 3 https://nodejs.org/dist/v26.15.0/node-v26.15.0-darwin-arm64.tar.gz -o "$node_dir/node.tar.gz"
+          printf '%s  %s\n' '6de622de10ad1bd66a25d6d5d9cef09aafc9b9985a79e83dfa0d52f0c93be406' "$node_dir/node.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$node_dir/node.tar.gz" -C "$node_dir"
+          printf '%s\n' "$node_dir/node-v26.15.0-darwin-arm64/bin" >> "$GITHUB_PATH"
+
+      - name: Install locked dependencies
+        run: |
+          npm ci --no-audit --no-fund
+          node node_modules/electron/install.js
+
+
+          npm ci --prefix scripts/portrait-engine --ignore-scripts --no-audit --no-fund
+      - name: Build and verify Apple Silicon disk image
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = b13298e898e36d8dab3c91251ad538387bb0e061
+          npm run typecheck
+          node scripts/prepare-mac-runtime.mjs
+          npm run build
+          ./node_modules/.bin/electron-builder --mac dmg --arm64 --config electron-builder.mac.json --publish never
+          cd release-mac
+          codesign --verify --deep --strict 'mac-arm64/AIROOM R1.app'
+          hdiutil verify *.dmg
+          shasum -a 256 *.dmg > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Publish R1 preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd release-mac
+          cat > notes.md <<'EOF'
+          适用于 **Apple Silicon Mac**。下载下方 DMG，打开后把 AIROOM R1 拖入「应用程序」。可用 SHA256SUMS.txt 核对下载文件。
+
+          本预览版采用本地临时签名，未经 Apple 公证，首次打开时 macOS 可能会拦截。使用模型需自行登录或配置 API。
+
+          - PRISM 全息人物卡、像素宠物与拆卡包
+          - 茶歇室、圆桌评审与精简的项目讨论界面
+          - 在个人工位用 @ 邀请另一位成员咨询、传话或复核
+          - 支持为兼容 API 选择工位工具
+
+          [查看本版源码](https://github.com/xiaoouj/offAice-mac/tree/b13298e898e36d8dab3c91251ad538387bb0e061)
+          EOF
+          gh release create r1.11 *.dmg SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target b13298e898e36d8dab3c91251ad538387bb0e061 --prerelease --latest=false --title 'AIROOM R1.11 · Revolution One (macOS Apple Silicon)' --notes-file notes.md
