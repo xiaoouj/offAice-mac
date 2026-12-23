@@ -1,4 +1,5 @@
 import { createElement, useState, type ReactNode } from 'react';
+import {createPortal} from 'react-dom';
 import { Check, Copy } from 'lucide-react';
 
 // Member output is rendered as React nodes only. No HTML from a member is ever parsed or executed.
@@ -84,11 +85,29 @@ export function plainText(text: string) {
   return text.replace(/```[\s\S]*?```/g, ' ').replace(/[*_`~>#|]+/g, '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/\s+/g, ' ').trim();
 }
 
-function CodeBlock({ lang, text }: { lang: string; text: string }) {
+export function CodeBlock({ lang, text }: { lang: string; text: string }) {
   const [copied, setCopied] = useState(false);
+  const [open,view]=useState(false),[filter,search]=useState('');
+  const diff=/^(diff|patch)$/i.test(lang)||text.startsWith('diff --git ');
+  const lines=diff||open?text.split('\n'):[];
+  const added=lines.filter(line=>/^\+(?!\+\+ )/.test(line)).length;
+  const removed=lines.filter(line=>/^-(?!-- )/.test(line)).length;
+  const pattern=filter.trim().toLowerCase();
+  const display=(side:boolean)=>lines.map((line,i)=>{
+    const kind=!diff?'plain':/^(@@|diff --git |--- |\+\+\+ )/.test(line)?'meta':line.startsWith('+')?'add':line.startsWith('-')?'del':'plain';
+    if(side&&pattern&&!line.toLowerCase().includes(pattern))return null;
+    return <span className={'prism-code-line '+kind} key={i} data-number={side?i+1:undefined}>{line}{i<lines.length-1?'\n':''}</span>;
+  });
   return <div className="md-code">
-    <div className="md-code-bar"><span>{lang || '代码'}</span><button type="button" aria-label="复制代码" onClick={() => { void navigator.clipboard.writeText(text).then(() => { setCopied(true); window.setTimeout(() => setCopied(false), 1400); }).catch(() => {}); }}>{copied ? <Check size={12} /> : <Copy size={12} />}{copied ? '已复制' : '复制'}</button></div>
-    <pre><code>{text}</code></pre>
+    <div className="md-code-bar"><span>{lang || '代码'} {diff&&<span className="patch-summary">+{added}　−{removed}</span>}</span>
+      <button className="open-reader" type="button" onClick={()=>view(true)}>侧栏查看</button><button type="button" aria-label="复制代码" onClick={() => { void navigator.clipboard.writeText(text).then(() => { setCopied(true); window.setTimeout(() => setCopied(false), 1400); }).catch(() => {}); }}>{copied ? <Check size={12} /> : <Copy size={12} />}{copied ? '已复制' : '复制'}</button></div>
+    <pre><code>{diff?display(false):text}</code></pre>
+    {open&&createPortal(<div className="reader-shade" onMouseDown={e=>{if(e.target===e.currentTarget)view(false);}}>
+      <aside className="prism-reader" role="dialog" aria-label="代码侧栏" onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();view(false);}}}>
+        <header><strong>{lang||'代码'} · {lines.length} 行</strong><button type="button" onClick={()=>view(false)}>关闭</button></header>
+        <input type="search" autoFocus placeholder="按行筛选" value={filter} onChange={e=>search(e.target.value)}/>
+        <pre><code>{display(true)}</code></pre>
+      </aside></div>,document.body)}
   </div>;
 }
 

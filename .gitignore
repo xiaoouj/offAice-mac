@@ -18,3 +18,10 @@ build/mac-node-runtime/
 tests/results/
 tests/ui/results/
 release-assets/
+
+# R1 local test and build scratch files
+.DS_Store
+.*-build
+.*-type
+.*-unit
+.*-ui

@@ -1,6 +1,6 @@
 {
   "name": "airoom",
-  "version": "0.1.0-beta.1",
+  "version": "0.1.0-r1.11",
   "private": true,
   "description": "本地多成员 AI 工作台",
   "main": "dist/main.mjs",
@@ -19,11 +19,14 @@
     "postpackage": "node scripts/package-handoff.mjs",
     "deploy": "node scripts/deploy-runtime.mjs",
     "package:mac": "node scripts/prepare-mac-runtime.mjs && npm run build && electron-builder --mac --arm64 --config electron-builder.mac.json",
-    "test:mac": "node --import tsx --test tests/mac-beta.test.ts"
+    "test:mac": "node --import tsx --test tests/mac-beta.test.ts",
+    "test:reply": "node --import tsx --test tests/reply-timeout.test.ts",
+    "test:api": "node --import tsx --test tests/api-connections.test.ts"
   },
   "dependencies": {
     "7zip-bin": "5.2.0",
     "lucide-react": "1.51.0",
+    "node-pty": "1.2.0-beta.15",
     "npm": "12.1.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
@@ -37,6 +40,8 @@
     "@types/node": "26.6.4",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
     "electron": "44.5.1",
     "electron-builder": "26.15.3",
     "esbuild": "0.28.2",

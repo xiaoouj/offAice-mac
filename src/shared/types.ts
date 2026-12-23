@@ -13,6 +13,8 @@ export interface MemberPermissions {
 }
 export type PermissionMember = 'codex' | 'claude' | 'dsh' | AcpExecutorId;
 export interface AcpExecutor {
+  /** Direct HTTP connection; no local executable is launched. */
+  api?: import('./api-connection').ApiConnection;
   id: AcpExecutorId;
   /** Shown wherever the built-ins show "Claude", "Codex" or "DeepSeek Harness". */
   name: string;
@@ -49,12 +51,14 @@ export interface Settings {
   /** New write-capable sessions answer native operation approvals automatically; questions still wait. */
   defaultAutoApprove: boolean;
   maxRunMinutes: number; deepseekMaxRequests: number;
+  /** Conversation-only inactivity limit; native reconnect notices are not reply content. */
+  roomReplyIdleSeconds?: number;
   permissions: Record<PermissionMember, MemberPermissions>;
   /** Per-person overrides. Missing fields inherit the executor's defaults. */
   memberPermissions?: Record<string, Partial<MemberPermissions>>;
 }
 /** A model the member advertised (or a known alias), with the thinking levels it accepts. */
-export interface ModelOption { id: string; label: string; efforts: string[]; defaultEffort?: string; isDefault?: boolean; description?: string; aliases?: string[]; effortSource?: 'reported' | 'documented' | 'unreported' | 'unsupported' }
+export interface ModelOption { id: string; label: string; efforts: string[]; presetFor?: string; defaultEffort?: string; isDefault?: boolean; description?: string; aliases?: string[]; effortSource?: 'reported' | 'documented' | 'unreported' | 'unsupported' }
 export interface ProviderInfo {
   compatibility?: import('./compatibility').CompatibilityReport;
   lastRunCompatibility?: import('./compatibility').CompatibilityReport;
@@ -136,8 +140,10 @@ export interface MemoryEntry {
 /** A teammate has a stable identity and independently selectable artwork and executor. */
 export interface MemberProfile {
   id: string; executor: PermissionMember; name: string;
+  /** Retain the last executor for attribution only. Unlinked cards cannot run. */
+  unlinked?: boolean;
   /** Optional shipped artwork; independent of the selected executor. */
-  templateId?: 'claude'|'codex'|'dsh';
+  templateId?: import('./portraits').PortraitId;
   /** How this member addresses the user; empty means the user's own name. */
   userTitle?: string;
   /** Personality, voice and role; injected into the member's system instructions every turn. */
@@ -187,7 +193,7 @@ export interface RoomLink { projectId: string; sessionId: string; runId?: string
   reviewStale?: string;
   /** The user's decision in the room: accepted, or sent back with comments. */
   verdict?: 'accepted' | 'returned'; verdictAt?: string }
-export interface RoomMessage { id: string; author: string; authorName?: string; threadId?: string; text: string; at: string; runId?: string;
+export interface RoomMessage { followUp?: import('./follow-up').FollowUp; id: string; author: string; authorName?: string; threadId?: string; text: string; at: string; runId?: string;
   /** An immutable version of the saved project facts, displayed without a model call. */
   memberReport?: import('./project-workbench').MemberReport;
   /** Previous saved facts folded into one report card; original messages remain in storage. */
@@ -274,6 +280,8 @@ export interface Session {
   /** Per-session model / thinking level; absent means the member default from settings. */
   model?: string;
   effort?: string;
+  /** A different model can require its native default instead of an inherited level. */
+  useModelEffort?: boolean;
 }
 export interface Run {
   compatibilityReportId?: string;
@@ -340,6 +348,8 @@ export interface Snapshot {
   claudeTokenConfigured?: boolean;
   claudeApiKeyConfigured?: boolean;
   members: MemberProfile[];
+  /** Editable cards kept outside the active team after removing a connection. */
+  unlinkedMembers?: MemberProfile[];
   /** Display identities for retained history; these are not selectable active members. */
   removedMembers?: MemberIdentity[];
   /** Programs connected over ACP; absent in snapshots from older backends. */
@@ -350,7 +360,7 @@ export interface Snapshot {
   quotas?: Partial<Record<ProviderId, MemberQuota>>;
   automation?: import('./automation').AutomationSnapshot;
   room: { messages: RoomMessage[]; state: RoomState; currentThreadId?: string; threads?: RoomThread[]; hasMore?: boolean; before?: string };
-  rooms?: {roomId:RoomId;projectId?:string;memberId?:string;kind?:'desk'|'report';unread?:boolean;pending?:boolean;folder?:string;folderKey?:string;sessionId?:string;revision:number;currentThreadId:string;state:Pick<RoomState,'active'|'mode'|'speaking'|'compressing'|'generatingImage'>}[];
+  rooms?: {roomId:RoomId;projectId?:string;memberId?:string;kind?:'desk'|'report';unread?:boolean;pending?:boolean;folder?:string;folderKey?:string;prepared?:Pick<Session,'model'|'effort'|'useModelEffort'>;sessionId?:string;revision:number;currentThreadId:string;state:Pick<RoomState,'active'|'mode'|'speaking'|'compressing'|'generatingImage'>}[];
 }
 export interface SnapshotPatch {
   type:'snapshot-patch';sync:{epoch:string;revision:number};baseRevision:number;
@@ -359,11 +369,13 @@ export interface SnapshotPatch {
 }
 export type PushEvent = { type: 'snapshot'; snapshot: Snapshot } | SnapshotPatch | { type: 'event'; event: TimelineEvent } | { type: 'backend'; ready: boolean; message?: string } | {type:'executor-login';id:string;state:import('./executor-catalog').CatalogLoginState};
 export interface AiroomBridge {
+  onTerminal?(listener:(event:{id:string;data?:string;exit?:number})=>void):()=>void;
   invoke<T = unknown>(method: string, params?: unknown): Promise<T>;
   onEvent(listener: (event: PushEvent) => void): () => void;
   pathForFile?(file: File): string;
 }
 export interface AdapterContext {
+  manualHarness?:boolean;
   recordConfig?(config: Omit<import('./executor-config').EffectiveRunConfig, 'at'>): void;
   run: Run; session: Session; settings: Settings; cwd: string; env: NodeJS.ProcessEnv;
   /** Positively identified chat surfaces. Flow tasks keep their complete task briefing. */

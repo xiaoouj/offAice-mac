@@ -7,6 +7,7 @@ import { scopedRoomStore } from './room-store';
 import { BUILTIN_MEMBERS, DEFAULT_PROFILE, DEFAULT_SETTINGS } from '../shared/defaults';
 import { DEFAULT_ROOM_THREAD, ROOM_PAGE_SIZE, firstMessageTitle, isRoomPass, roomReaction, toggleReaction } from '../shared/room';
 import { redact } from './security';
+import {sample} from '../shared/prism-usage';
 import {callUsage} from '../shared/call-usage';
 import {roundtableContextMessage} from '../shared/roundtable';
 import {runSummary} from '../shared/run-summary';
@@ -60,13 +61,13 @@ export class Store {
     // A run's receipt never needed its own copy of the task: the run holds it. Supplements keep their text.
     this.sql("UPDATE entities SET value=json_remove(value,'$.text') WHERE entity='outbox' AND COALESCE(json_extract(value,'$.kind'),'')<>'steer' AND json_type(value,'$.text') IS NOT NULL").run();
     try{
-      // Older profiles implicitly contained the three templates. Materialize them once;
-      // a genuinely new profile starts empty and never recreates deleted cards.
       if(!this.get('team_migrations','explicit-members-v1')) {
         const legacy=this.sql('SELECT 1 FROM entities LIMIT 1').get();
         this.db.exec('BEGIN IMMEDIATE');
         try {
-          if(legacy)for(const member of BUILTIN_MEMBERS)if(!this.get('members',member.id)&&!this.get('removed_members',member.id))this.put('members',member.id,member);
+          // Retain the original implicit members only for pre-roster Beta databases.
+          const members = legacy ? BUILTIN_MEMBERS : [];
+          for(const member of members)if(!this.get('members',member.id)&&!this.get('removed_members',member.id))this.put('members',member.id,member);
           this.put('team_migrations','explicit-members-v1',{done:true});
           this.db.exec('COMMIT');
         }catch(error){this.db.exec('ROLLBACK');throw error;}
@@ -226,6 +227,19 @@ export class Store {
     const rows = this.sql('SELECT value FROM events WHERE run_id IN (SELECT value FROM json_each(?)) ORDER BY sequence').all(JSON.stringify(ids)) as { value: string }[];
     return rows.map(row => JSON.parse(row.value) as TimelineEvent);
   }
+  usagePage(start:unknown) {
+    const after=typeof start==='number'&&Number.isSafeInteger(start)&&start>0?start:0;
+    const cursor=this.eventWatermark();
+    const samples=[];
+    for(const row of this.sql("SELECT run_id,json_extract(value,'$.data') AS data FROM events WHERE sequence>? AND sequence<=? AND json_extract(value,'$.kind')='usage' ORDER BY sequence").iterate(after,cursor)) {
+      if(typeof row.data!=='string')continue;
+      try{
+        const item=sample(String(row.run_id),JSON.parse(row.data));
+        if(item)samples.push(item);
+      }catch{/* Ignore a legacy non-JSON measurement. */}
+    }
+    return {cursor,samples};
+  }
   runEvents(runId:string):TimelineEvent[] {return this.eventsForRuns([runId]);}
   /** Notification routing needs references, never every historical reply body. */
   roomMessageReferences(): Array<Pick<RoomMessage, 'id'> & Partial<Pick<RoomMessage, 'runId' | 'threadId' | 'at' | 'discussionControl' | 'link'>>> {
@@ -316,7 +330,8 @@ export class Store {
     } catch(error) { this.db.exec('ROLLBACK'); throw error; }
   }
   /** Only explicitly added cards, in the order they joined. */
-  members():MemberProfile[] {
+  members():MemberProfile[] { return this.profiles().filter(m=>!m.unlinked); }
+  profiles():MemberProfile[] {
     const saved=this.list<MemberProfile>('members');
     return saved.sort((a,b)=>(a.createdAt??'').localeCompare(b.createdAt??''));
   }
@@ -411,7 +426,7 @@ export class Store {
     }));
   }
   snapshot(options:{providers?:ProviderInfo[];settings?:Settings;backendReady?:boolean;deepseekKeyConfigured?:boolean}={}):Snapshot {
-    return {projects:this.list('projects'),sessions:this.list('sessions'),runs:this.list<Run>('runs').map(runSummary),approvals:this.list('approvals'),collaborations:this.list('collaborations'),events:this.liveEvents(),providers:options.providers??[],settings:options.settings??this.get<Settings>('settings','main')??DEFAULT_SETTINGS,dataDirectory:this.dataDirectory,...(this.get<{at:string}>('restore_info','main')?.at?{restoreEpoch:this.get<{at:string}>('restore_info','main')!.at}:{}),backendReady:options.backendReady??true,deepseekKeyConfigured:options.deepseekKeyConfigured??false,members:this.members(),removedMembers:this.historicalMembers(),executors:this.executors(),profile:this.profile(),room:this.roomView(),rooms:this.roomOverviews()};
+    return {projects:this.list('projects'),sessions:this.list('sessions'),runs:this.list<Run>('runs').map(runSummary),approvals:this.list('approvals'),collaborations:this.list('collaborations'),events:this.liveEvents(),providers:options.providers??[],settings:options.settings??this.get<Settings>('settings','main')??DEFAULT_SETTINGS,dataDirectory:this.dataDirectory,...(this.get<{at:string}>('restore_info','main')?.at?{restoreEpoch:this.get<{at:string}>('restore_info','main')!.at}:{}),backendReady:options.backendReady??true,deepseekKeyConfigured:options.deepseekKeyConfigured??false,members:this.members(),unlinkedMembers:this.profiles().filter(m=>m.unlinked),removedMembers:this.historicalMembers(),executors:this.executors(),profile:this.profile(),room:this.roomView(),rooms:this.roomOverviews()};
   }
   close():void { this.flushLog();this.db.close(); }
 }

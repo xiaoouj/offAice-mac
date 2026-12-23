@@ -1,0 +1,116 @@
+/* The opener is a home-only toy. Its dialog lives in the top layer, separate
+   from the agent surface and from the persistent PRISM desktop overlays. */
+.studio-welcome {position:relative}
+.pack-entry {position:absolute;right:clamp(20px,3.5vw,60px);top:clamp(42px,5.4vh,70px);z-index:6;app-region:no-drag;
+ display:flex;align-items:center;gap:10px;font-size:13px;font-weight:580;color:var(--ink-2);padding:7px 15px 7px 8px;border-radius:22px;
+ background:linear-gradient(115deg,#b295ff28,#ffc9a509),var(--glass);box-shadow:inset 0 0 0 1px var(--line),0 3px 18px #2219480c}
+.pack-entry>span {position:relative;display:grid;place-items:center;background:linear-gradient(135deg,#554779,#76669d 50%,#474271);color:#fff2df;width:27px;height:27px;border-radius:9px;transform:rotate(-9deg);transition:transform .22s}
+.pack-entry i {position:absolute;right:-5px;top:-8px;color:var(--lamp);font:18px serif;text-shadow:0 0 5px #fecc97}
+.pack-entry:hover>span {transform:translateY(-2px) rotate(8deg)}
+.pack-room,.pack-room * {box-sizing:border-box;app-region:no-drag;user-select:none}
+.pack-room {--pop:min(22vw,30.8vh,328px);--packet:min(37vh,31vw,338px);
+ color-scheme:dark;position:fixed;inset:0;border:0;padding:0;margin:auto;width:100vw;height:100vh;max-height:none;max-width:none;
+ color:#f5f1ff;background:radial-gradient(ellipse at 50% 39%,#363654bd,#141422ec 60%,#0b0b13fa),#100f1cc9;
+ overflow:hidden;isolation:isolate;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
+.pack-room[open] {display:grid;grid-template-rows:82px minmax(0,1fr) clamp(94px,13vh,138px)}
+.pack-room::backdrop {background:#12101c90;backdrop-filter:blur(26px)}
+.pack-room::before {content:"";position:absolute;inset:0;z-index:-1;opacity:.48;pointer-events:none;
+ background:radial-gradient(1.2px 1.2px at 65px 69px,#eeeaff,transparent),radial-gradient(1.3px 1.3px at 67px 115px,#fad6af,transparent),radial-gradient(1px 1px at 140px 15px,#a9bfff,transparent);
+ background-size:167px 168px,237px 191px,103px 84px;mask-image:radial-gradient(ellipse,#fff,transparent 90%)}
+.pack-room button {color:inherit}
+.pack-room button:focus-visible {outline:2px solid #cfc6ff;outline-offset:5px}
+.pack-bar {display:flex;justify-content:space-between;align-items:center;padding:10px 34px 0 108px;position:relative;z-index:8}
+.pack-bar>div,.pack-bar nav,.pack-bar button,.pack-actions button {display:flex;align-items:center;gap:10px}
+.pack-bar>div {font-size:11px;letter-spacing:.18em;font-weight:660;color:#a7a2bb}
+.pack-bar strong {font-size:16px;letter-spacing:.07em;color:#fcf5fc}
+.pack-mark {font-size:26px;color:#ffdeb5;filter:drop-shadow(0 0 8px #f4a6fc8c)}
+.pack-bar i {height:14px;width:1px;margin-inline:7px;background:#ffffff36}
+.pack-bar button,.pack-actions button {justify-content:center;padding:0 16px;height:38px;border-radius:26px;background:#fff1;
+ border:1px solid #ffffff20;transition:background .18s,box-shadow .18s;font-size:13px}
+.pack-bar button:hover {background:#fff2}
+.pack-bar button:last-child {width:38px;padding:0}
+.pack-bar b {font-size:12px;font-variant-numeric:tabular-nums;color:#e2d5ff;font-weight:600}
+.pack-play[hidden],.pack-room[data-page=detail] .foil-pack {display:none}
+.pack-play {isolation:isolate;display:grid;place-items:center;min-height:0;perspective:1350px;position:relative}
+.pack-aura {position:absolute;z-index:-1;width:min(96vw,103vh);aspect-ratio:1;border-radius:50%;pointer-events:none;
+ background:radial-gradient(circle,#c4b9ff4a 7%,#ad9dff26 32%,#967cff0c 49%,transparent 66%),
+ repeating-conic-gradient(from 12deg,#d4d4ff09 0deg,transparent 3deg 11deg,#fff1 11.07deg,transparent 11.17deg 15deg);
+ mask-image:radial-gradient(circle,#000 28%,transparent 68%)}
+.pack-aura::before,.pack-aura::after {content:"";position:absolute;inset:12%;border-radius:50%;border:1px solid #ffffff11;box-shadow:0 0 0 15px #8583d008,0 0 0 73px #c6aafb04}
+.pack-aura::after {inset:9%;border:1px dashed #fff2}
+.foil-pack {grid-area:1/1;width:var(--packet);aspect-ratio:2/3;position:relative;isolation:isolate;border-radius:3px;
+ transform:rotateX(var(--foil-rx,0deg)) rotateY(var(--foil-ry,-6deg)) rotateZ(-3deg);transition:transform .16s ease-out;
+ filter:drop-shadow(1px 3px 0 #413454) drop-shadow(0 38px 28px #02010e88) drop-shadow(0 3px 35px #a795fc29);user-select:none}
+.pack-print,.pack-print::before,.pack-print::after,.pack-print svg,.pack-shimmer,.pack-crimp {position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.pack-print {overflow:hidden;clip-path:polygon(0 10.5%,7% 10%,11% 10.6%,17% 10.1%,19% 10.7%,29% 10.2%,32% 10.6%,46% 10%,57% 10.7%,64% 10.1%,67% 10.4%,84% 10%,94% 10.6%,100% 10.2%,99.2% 36%,99% 73%,100% 100%,0 100%,.9% 68%,.6% 34%);
+ background:linear-gradient(97deg,transparent 56%,#c8dfff25 60%,transparent 75%),linear-gradient(114deg,#423d6f 8%,#191d47 24%,#35395f 44%,#24203f 65%,#4e4e8d 80%,#232440);
+ box-shadow:inset 0 0 0 2px #dddfff73,inset 0 0 32px #352369}
+.pack-print::before {content:"";background:
+ linear-gradient(90deg,#080a33a1,#b2eaff83 1.7%,#6657cd2b 3%,#18173540 4.5%,#877bca44 7%,transparent 13%,transparent 83%,#cadaff4a 91%,#19083884 96%,#eedcff7a 98%,#23203c 99%),
+ conic-gradient(from 166deg at 6% 87%,transparent 47%,#e6fcff3b 49%,#00001475 50%,transparent 52%),
+ conic-gradient(from 212deg at 94% 86%,transparent 48%,#f7cfff35 50%,#09073361 50.4%,transparent 53%),
+ conic-gradient(from 320deg at 5% 14%,transparent 43%,#e3e1ff50 49%,#05031e78 51%,transparent 56%),
+ repeating-linear-gradient(113deg,#fff1 0 .4px,transparent .8px 3px);mix-blend-mode:luminosity}
+.pack-print::after {content:"";background:linear-gradient(90deg,transparent,#e8f9ff25 14%,transparent 29%,#f4b3ed15 45%,transparent 60%,#fed7fe1f 67%,transparent 76%);
+ mix-blend-mode:screen}
+.pack-shimmer {background:linear-gradient(112deg,transparent 27%,#72e4ff73 37%,#95a1ff95 42%,#ffddf4c7 45%,#ffce94a1 48%,#a69eef82 51%,transparent 62%) var(--shine-x,35%) center/218% 155%;mix-blend-mode:color-dodge;opacity:.56;transition:background-position .18s}
+.pack-crimp {top:auto;height:7.2%;border-top:3px double #e6f3ffaa;
+ background:repeating-linear-gradient(90deg,#fff1 0 1px,#1f1c536e 1.2px 2.5px,#fff5 3px 4px),linear-gradient(95deg,#aaabcb,#797397 13%,#cbd4f2 40%,#635c8e 69%,#b4c5e4 97%,#66658b)}
+.tear-grip {position:absolute;inset:0 0 auto 0;width:100%;height:11%;cursor:grab;touch-action:none;padding:0;overflow:visible}
+.tear-grip:active {cursor:grabbing}
+.pack-room .tear-grip:focus-visible {outline:none}
+.pack-room .tear-grip:focus-visible .pack-seam {filter:drop-shadow(0 0 5px #fff7bd70)}
+.pack-seam {width:100%;height:auto;display:block;overflow:visible}
+.tear-cue {position:absolute;top:4%;left:104%;display:flex;gap:4px;align-items:center;white-space:nowrap;color:#f9e7bf;font-size:12px;letter-spacing:1px;pointer-events:none}
+.pack-actions {position:relative;z-index:5;display:flex;flex-direction:column;align-items:center;gap:13px}
+.pack-room .pack-actions button {color:#29253e;border-color:#ffffffab;font-weight:660;font-size:15px;height:46px;padding:0 25px;
+ background:linear-gradient(109deg,#ffe4be,#f7dbfa 40%,#cfceff 73%,#c6f6ff);box-shadow:0 6px 24px #bdadfa32,inset 0 1px #fff}
+.pack-room .pack-actions button:hover {box-shadow:0 8px 30px #beaefa63,inset 0 1px #fff}
+.pack-actions p {margin:0;color:#b6b2ce;font-size:13px;letter-spacing:.04em}
+.powder-burst,.pack-hand {position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.powder-burst {z-index:4}
+.pack-hand {perspective:1200px;display:grid;place-items:center}
+.pop-place {position:absolute;width:var(--pop);aspect-ratio:.578;max-height:65vh;transform:translateX(calc(var(--i) * 112%)) translateY(calc(var(--i) * var(--i) * 5%)) rotate(calc(var(--i) * 6deg));pointer-events:auto}
+.pop-place:nth-child(2) {z-index:1}
+.pop-place:hover {z-index:3}
+.pop-flight {position:absolute;inset:0;transform-style:preserve-3d;border-radius:clamp(18px,1.52vw,29px)}
+.pack-room .pack-card {backface-visibility:hidden;width:100%;height:100%;min-height:0;position:relative;--edge:clamp(18px,1.52vw,29px)}
+.pack-room .pack-card .prism-tilt {transform-style:preserve-3d;box-shadow:0 22px 44px -14px #070518a6,0 0 36px -13px #dec7fa77}
+.pack-room .pack-card .prism-caption {height:29%;gap:10px;color:#fff}
+.pack-card .prism-caption strong {white-space:nowrap;text-overflow:ellipsis;max-width:94%;overflow:hidden;font-size:clamp(21px,9cqw,36px);color:#ffe7bd}
+.pack-card .prism-caption small {font-size:12px;letter-spacing:.21em}
+.pack-new {position:absolute;z-index:3;top:5%;right:6%;font:800 11px/1.8 system-ui;letter-spacing:.1em;padding:0 9px;border-radius:12px;background:#322741;color:#ffe5a3;border:1px solid #ffde88ba}
+.pack-back {pointer-events:none;position:absolute;inset:0;border-radius:inherit;backface-visibility:hidden;transform:rotateY(180deg);display:grid;place-items:center;color:#fbe4be;
+ font-size:85px;text-shadow:0 0 18px #f9d3c790;
+ background:radial-gradient(ellipse,#413563 0 12%,transparent 18%),
+ repeating-radial-gradient(ellipse,transparent 0 13px,#c9c4ff42 14px 14.5px),
+ conic-gradient(from 28deg,#282646,#5c5b90,#212244,#4c437a,#282646);border:3px solid #d2daf9;box-shadow:inset 0 0 0 7px #4e4874,inset 0 0 0 8px #ead8cf}
+.pack-room[data-page=detail] .pop-place {width:min(35vw,37vh,418px)}
+.pack-room[data-page=dealt] .foil-pack {opacity:0;pointer-events:none}
+.pack-room[data-page=dealt] .tear-cue {display:none}
+.pack-room[data-reveal=true] .foil-pack {animation:packet-drop .72s ease-in both;z-index:2}
+.pack-room[data-reveal=true] .tear-grip {animation:seal-fly .64s ease-out both}
+.pack-room[data-reveal=true] .pop-place {animation:fan-out 1.04s cubic-bezier(.19,.78,.24,1) calc(.11s + var(--n)*.092s) backwards}
+.pack-room[data-reveal=true] .pop-flight {animation:deal-turn 1.16s cubic-bezier(.2,.72,.2,1) calc(.11s + var(--n)*.092s) backwards}
+.pack-room[data-reveal=true] .pack-aura {animation:glance 1.48s ease-out}
+.pack-room[data-reveal=true] .pack-actions {animation:action-fade .32s ease .65s backwards}
+@keyframes action-fade {from{opacity:0;transform:translateY(10px)}}
+@keyframes seal-fly {to{transform:translate(-74%,-260%) rotate(-35deg);opacity:0}}
+@keyframes packet-drop {0%{transform:rotate(-3deg);opacity:1}18%{transform:translateY(-4%) rotate(-5deg);opacity:1}54%{opacity:1}100%{transform:translateY(97vh) rotate(17deg);opacity:0}}
+@keyframes fan-out {0%,10%{transform:translateY(7%) scale(.58);opacity:0}22%{opacity:1}70%{transform:translateX(calc(var(--i)*119%)) translateY(-5%) rotate(calc(var(--i)*8deg)) scale(1.04)}}
+@keyframes deal-turn {0%{transform:translateY(4%) rotateY(180deg)}31%{transform:translateY(-20%) rotateY(177deg)}76%{transform:translateY(3%) rotateY(-7deg)}100%{transform:none}}
+@keyframes glance {0%{opacity:.4;transform:scale(.58)}26%{opacity:1;filter:brightness(2.4)}100%{transform:scale(1)}}
+.collect-album {grid-row:2/4;overflow:auto;padding:0 8vw 50px}
+.collect-album header {text-align:center;margin-bottom:30px}
+.collect-album h2 {font-size:31px;font-weight:650;letter-spacing:.06em;margin:0 0 6px}
+.collect-album p {color:#bab7cf;font-size:13px;margin:0}
+.collect-album>div {display:grid;max-width:1060px;margin:auto;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:18px}
+.collect-album button {position:relative;border:1px solid #ddd5ff4a;aspect-ratio:.69;overflow:hidden;box-shadow:0 6px 18px #08031044;border-radius:14px;background:#fffcfb}
+.collect-album button:hover:not(:disabled) {box-shadow:0 0 0 2px #ffe1c2}
+.collect-album button:disabled {opacity:1;color:#ae9bd0;background:repeating-linear-gradient(55deg,#fff1 0 1px,transparent 1px 6px),#332d4e}
+.collect-album button>span {font:52px serif;opacity:.7}
+.collect-album button img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:top}
+.collect-album button b {position:absolute;inset:auto 0 0;background:linear-gradient(transparent,#1b192efc);font-size:14px;padding:25px 3px 12px;font-weight:580;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#efebff}
+.collect-album button small {position:absolute;top:9px;left:8px;border-radius:10px;padding:2px 8px;font:11px system-ui;color:white;background:#27243e9e}
+@media (max-height:740px){.pack-room[open]{grid-template-rows:66px minmax(0,1fr) 86px}.pack-actions{gap:8px}}
+@media(prefers-reduced-motion:reduce){.pack-room *,.pack-entry span {animation:none!important;transition:none!important}}

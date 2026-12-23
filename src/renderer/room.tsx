@@ -1,6 +1,9 @@
+import {useDeskMention} from './desk-mention';
+import {RoomGem} from "./room-gem";
+import {R1Inbox,useR1} from './r1';
 import {readableContent} from '../shared/content-presentation';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
-import { ArrowDown, BookmarkPlus, Columns2, Copy, Download, MoreHorizontal, Reply, Unlink, Eraser, FileStack, Layers, LoaderCircle, MessageSquarePlus, MessagesSquare, Send, SmilePlus, Sparkles, StopCircle, Trash2 } from 'lucide-react';
+import { ArrowDown, BookmarkPlus, Columns2, Copy, Download, MoreHorizontal, Reply, Unlink, Eraser, FileStack, Layers, LoaderCircle, MessageSquarePlus, Send, SmilePlus, Sparkles, StopCircle, Trash2 } from 'lucide-react';
 import type { Attachment, RoomHistory, RoomId, RoomMessage, RoomThread, Snapshot } from '../shared/types';
 import type { PersonalRoomData } from '../shared/member-workspaces';
 import { DEFAULT_ROOM_THREAD, ROOM_REACTIONS, isRoomPass, roomMarkerPending, roomMentions, roomReaction } from '../shared/room';
@@ -8,6 +11,8 @@ import { RoomPresence } from './discussion-status';
 import { streamDiscussionBody } from '../shared/discussion-format';
 import {hasMeetingRemarks,pendingDiscussionQuestion,type DiscussionStyle} from '../shared/discussion';
 import {Modal} from './modals';
+import {FollowUpChoice,reverseKey,useFollowUp} from './follow-up';
+import {nextDelivery} from '../shared/follow-up';
 import { isSendKey } from './composer-keys';
 import { RoomBackdrop } from './room-backdrop';
 import { Markdown } from './Markdown';
@@ -98,7 +103,9 @@ export interface PersonalRoomChat {
   dock?:ReactNode; empty?:ReactNode;
 }
 
+import {useVisibleTopic} from './tool-context';
 export function RoomView({ snapshot, invoke: rawInvoke, onOpenSession, split, focus, roomId = 'global', project, personal,surface }: { snapshot: Snapshot; invoke: Invoke; onOpenSession?: (projectId: string, sessionId: string) => void; split?: { active: boolean; toggle: () => void }; focus?: RoomFocus; roomId?: RoomId; project?: ProjectRoomChat; personal?:PersonalRoomChat;surface?:RoomSurface }) {
+  const r1=useR1();
   const global = roomId === 'global';
   // Every room call names its room; the tea room keeps the old unscoped form.
   const invoke = useCallback(<T,>(method: string, params?: unknown, success?: string) => rawInvoke<T>(method, global || !method.startsWith('room.') ? params : { ...(params as Record<string, unknown> | undefined), roomId }, success), [rawInvoke, global, roomId]) as Invoke;
@@ -116,13 +123,17 @@ export function RoomView({ snapshot, invoke: rawInvoke, onOpenSession, split, fo
   const expectedFolder=snapshot.rooms?.find(r=>r.roomId===roomId)?.folderKey;
   const personalLoading=Boolean(personal&&(!loaded||loaded.roomId!==roomId||expectedTopic!==undefined&&loaded.currentThreadId!==expectedTopic||expectedFolder!==undefined&&loaded.folderKey!==expectedFolder));
   const room: RoomData = global ? snapshot.room : (personalLoading?undefined:loaded) ?? { state: { active: false, mode: 'chat' }, messages: [], threads: [], hasMore: false } as unknown as RoomData;
+  const followUp=useFollowUp();
   const personalSession=personal?.kind==='desk'?snapshot.sessions.find(s=>s.id===room.sessionId):undefined;
   const [handoff, setHandoff] = useState<HandoffSource | null>(null);
   const [menu, setMenu] = useState<MenuState>(null);
   const [proposing, setProposing] = useState(false);
   const [imageDialog,setImageDialog]=useState<{text:string;attachments:Attachment[];draftVersion:number}|null>(null);
   const team = useTeam(), { state } = room, profile = snapshot.profile;
-  const historyOnly=Boolean(surface?.readOnly||personalSession?.restoredHistoryOnly||personal&&!snapshot.members.some(member=>member.id===personal.memberId));
+  const oldProgram=personalSession?.provider;
+  const disconnected=oldProgram&&(snapshot.removedProviders?.includes(oldProgram)||
+    (oldProgram.startsWith('acp-')&&!snapshot.executors?.some(e=>e.id===oldProgram)));
+  const historyOnly=Boolean(disconnected||surface?.readOnly||personalSession?.restoredHistoryOnly||personal&&!snapshot.members.some(member=>member.id===personal.memberId));
   const ready = (executor: string) => runnable(snapshot.providers.find(item => item.id === executor));
   const imageProvider=snapshot.providers.find(info=>info.id==='codex');
   const canGenerateImage=ready('codex')&&imageProvider?.capabilities.imageGeneration===true&&snapshot.settings.permissions.codex.network;
@@ -179,13 +190,22 @@ export function RoomView({ snapshot, invoke: rawInvoke, onOpenSession, split, fo
   const page = history?.threadId === selectedId ? history : null;
   const messages = useMemo(() => {const result=archived ? page?.messages ?? [] : mergeMessages(page?.messages ?? [], room.messages);return personal?.kind==='report'?mergeMemberReports(result):personal?result.sort((a,b)=>a.at.localeCompare(b.at)||Number(a.author!=='user')-Number(b.author!=='user')||a.id.localeCompare(b.id)):result;}, [archived, page, room.messages, personal?.kind]);
   const hasMore = page?.hasMore ?? (!archived && Boolean(room.hasMore));
+  useVisibleTopic({
+    key:JSON.stringify([roomId,expectedFolder,selectedId]),owner:personal?.memberId,
+    title:surface?.title??thread?.title??personal?.title??(global?'茶歇室':'会议室'),
+    messages,summary:thread?.summary?.text,more:hasMore,active:!archived&&state.active,
+    writable:!personalLoading&&!archived&&!historyOnly&&!noTopic&&!sending,
+    append:text=>{composer.update(v=>({...v,text:[v.text,text].filter(Boolean).join('\n\n')}));textarea.current?.focus();}
+  });
   const before = page ? page.before : archived ? undefined : room.before;
   const acknowledged=useRef<string|undefined>(undefined);
   const acknowledge=()=>{const token=room.readToken;if(personal&&token&&pinned.current&&!archived&&acknowledged.current!==token){acknowledged.current=token;void invoke('room.read',{readToken:token}).catch(()=>{acknowledged.current=undefined;});}};
   useEffect(()=>{acknowledge();},[room.readToken,archived]);
   const [mention, setMention] = useState<{ start: number; end: number; query: string } | null>(null), [mentionIndex, setMentionIndex] = useState(0);
   const mentionedWorker=project&&usable.find(m=>draft.includes('@'+m.name)||draft.includes('＠'+m.name));
-  const candidates = mention ? usable.filter(member => member.name.toLowerCase().startsWith(mention.query.toLowerCase())) : [];
+  const desk = personal?.kind === 'desk';
+  const peer=useDeskMention(desk?personal.memberId:undefined,currentId,snapshot,draft,messages,!!attach.items.length,rawInvoke,setDraft);
+  const candidates = mention&&!peer.submit ? (desk?peer.pool:usable).filter(member => member.name.toLowerCase().startsWith(mention.query.toLowerCase())) : [];
   const named = roomMentions(draft, team.members);
   const participants = named.ids.length ? named.ids.map(id => usable.find(member => member.id === id)).filter((member): member is TeamMember => Boolean(member)) : usable;
 
@@ -231,14 +251,14 @@ export function RoomView({ snapshot, invoke: rawInvoke, onOpenSession, split, fo
       // Other rooms load messages separately. A completed snapshot can arrive before room.get's final message.
       // Carry only this exact turn's validated preview across that gap, never across a failure or a new run.
       const carry = !global && !raw && (status === 'ended' || status === 'completed') && previous?.key === key ? previous.text : '';
-      const hidden = !global && status && ['stopping','stopped','interrupted','unknown','failed'].includes(status);
+      const hidden = !global && personal?.kind !== 'desk' && status && ['stopping','stopped','interrupted','unknown','failed'].includes(status);
       const text = hidden ? '' : raw ? message.discussionId ? streamDiscussionBody(raw,message.discussionTurn,message.discussionRevision) : raw : carry;
       map.set(message.id,text);
       if (!global) retained.set(message.id,{key,text});
     }
     streamedBodies.current = retained;
     return map;
-  }, [global, messages, snapshot.events, snapshot.runs]);
+  }, [global, personal?.kind, messages, snapshot.events, snapshot.runs]);
   const lastLength = [...live.values()].join('').length + messages.length;
   useEffect(() => {
     const node = list.current; if (!node) return;
@@ -274,7 +294,9 @@ export function RoomView({ snapshot, invoke: rawInvoke, onOpenSession, split, fo
   }, [dividerIndex]);
   function jumpToLatest() {
     const node = list.current; if (!node) return;
-    pinned.current = true; node.scrollTop = node.scrollHeight; setUnseen(0); markSeen();acknowledge();
+    const prefs=document.documentElement.dataset;
+    const glide=prefs.codexPrismScrollmotion==='1'&&['smooth','ultra'].includes(prefs.codexPrismMotion??'');
+    pinned.current = true; node.scrollTo({top:node.scrollHeight,behavior:glide?'smooth':'auto'}); setUnseen(0); markSeen();acknowledge();
   }
   // Opening a pending item: switch to its topic, then bring the message into view once it is loaded.
   const focusing = useRef<string | undefined>(undefined);
@@ -302,18 +324,30 @@ export function RoomView({ snapshot, invoke: rawInvoke, onOpenSession, split, fo
   }
   function chooseMention(member: TeamMember) {
     if (!mention) return;
+    if(desk)peer.choose(member);
     const value = `${draft.slice(0, mention.start)}@${member.name} ${draft.slice(mention.end)}`;
     const caret = mention.start + member.name.length + 2;
     setDraft(value); setMention(null);
     requestAnimationFrame(() => { textarea.current?.focus(); textarea.current?.setSelectionRange(caret, caret); });
   }
-  async function send(text = draft) {
+  const currentRun=personalSession&&snapshot.runs.find(r=>r.sessionId===personalSession.id&&['running','waiting_user'].includes(r.status));
+  const deskActive = desk && (state.active||!!currentRun);
+  const disabledReason=attach.items.length?'带附件的消息将在下一轮发送。':
+    !currentRun?'正在等待执行，后续消息会排队。':
+    snapshot.providers.find(p=>p.id===currentRun.provider)?.capabilities.steer!==true?'当前连接不支持引导，消息将在下一轮发送。':undefined;
+  const willSteer=deskActive&&nextDelivery(followUp,false,!disabledReason)==='steer';
+  const followUpHint=disabledReason||(willSteer?'本轮插话 · '+reverseKey+' 改为排队':'下一轮发送 · '+reverseKey+' 改为引导');
+  const canSend = !sending && !stopping && !busy && !compressing && (!state.active || state.mode === 'discuss' || desk)
+    && !archived && !historyOnly && !personalLoading && !noTopic && composer.ready && snapshot.backendReady
+    && (peer.submit?!peer.blocked:Boolean(usable.length || discussion));
+  const hasInput = Boolean(draft.trim() || attach.items.length);
+  async function send(text = draft, interrupt = false, reverse = false) {
     const body = text.trim();
     const sentVersion=composer.version,submitted={...composer.value,text};
     if(project?.onTaskRequest&&mentionedWorker&&workIntent!=='ask'){if(await project.onTaskRequest(mentionedWorker.id,body.replace('@'+mentionedWorker.name,'').replace('＠'+mentionedWorker.name,'').trim(),workIntent)){composer.sent(submitted,sentVersion);setMention(null);}return;}
-    if ((!body && !attach.items.length) || sending || busy || compressing || (state.active && state.mode !== 'discuss') || archived || historyOnly || personalLoading || noTopic) return;
+    if ((!body && !attach.items.length) || !canSend) return;
     setSending(true); pinned.current = true; setDividerAt(undefined);
-    try { await invoke('room.send', { text: body, memberIds: usable.map(member => member.id), mode: 'discuss', style, maxMinutes: 0, handRaise: mode === 'meeting' && handRaise,hostPick, replyTo, ...(attach.items.length ? { attachments: attach.items } : {}) }); composer.sent(submitted,sentVersion); setMention(null); } catch {} finally { setSending(false); }
+    try { if(peer.submit)await peer.submit();else await invoke('room.send', { text: body, memberIds: usable.map(member => member.id), mode: 'discuss', style, maxMinutes: 0, handRaise: mode === 'meeting' && handRaise,hostPick, replyTo, ...(desk ? {threadId:currentId,interrupt,followUp:nextDelivery(followUp,reverse,!!currentRun&&!disabledReason),steerRunId:currentRun?.id} : {}), ...(attach.items.length ? { attachments: attach.items } : {}) }); composer.sent(submitted,sentVersion); setMention(null); } catch {} finally { setSending(false); }
   }
   async function resumeDiscussion() {
     const acknowledgeUnknown = Boolean(discussion?.unknownRunId || discussion?.unknownRunIds?.length);
@@ -387,7 +421,7 @@ export function RoomView({ snapshot, invoke: rawInvoke, onOpenSession, split, fo
       <button type="button" className="icon-button topic-more" aria-label="会议记录操作" aria-haspopup="menu" title="压缩、导出和清空会议记录" onClick={event => { const rect = event.currentTarget.getBoundingClientRect(); setMenu({ x: rect.left, y: rect.bottom + 6, items: recordItems }); }}><MoreHorizontal size={16} /></button>
     </div> : <>
     <header className="room-head">
-      <span className="room-icon"><MessagesSquare size={20} /></span>
+      {personal ? <Avatar id={personal.memberId} size={40} className="room-owner"/> : <RoomGem/>}
       <div className="room-title"><h1>{personal?.title??'茶歇室'}</h1><p title={personal?.hint}>{personal?.hint??'闲聊时自由接话，开会时轮流发言，随时都可以插话。'}</p></div>
       <div className="room-actions">
         {personal?.headerActions}
@@ -407,9 +441,9 @@ export function RoomView({ snapshot, invoke: rawInvoke, onOpenSession, split, fo
         archived ? { label: '删除归档话题', icon: <Trash2 size={14} />, danger: true, disabled: busy || state.active, onSelect: () => void manage('delete') }
           : { label: '清空当前话题', icon: <Eraser size={14} />, danger: true, disabled: busy || state.active || !messages.length || !snapshot.backendReady, onSelect: () => void manage('clear') },
       ] }); }}><MoreHorizontal size={16} /></button>
-      {thread && (thread.summary || thread.inherited) && <div className="topic-bar-summary"><SummaryNote thread={thread} /><span className="topic-bar-links">{thread.summary?.proposals?.length ? <button type="button" className="link-button topic-memory" onClick={() => setProposing(true)}><BookmarkPlus size={12} />有 {thread.summary.proposals.length} 条可以记住的事</button> : null}{thread.inherited && !archived && <button type="button" className="link-button topic-uninherit" disabled={busy || state.active || Boolean(compressing) || !snapshot.backendReady} title="当前话题不再带着之前话题的摘要" onClick={() => void uninherit()}><Unlink size={12} />不再延续</button>}{global&&thread.summary && <button type="button" className="link-button topic-handoff" onClick={() => setHandoff({ threadId: thread.id, text: `请根据团队聊天室话题「${thread.title}」的讨论摘要完成任务。\n\n${thread.summary!.text}` })}><Briefcase size={12} />把摘要交给项目</button>}</span></div>}
+      {thread && (thread.summary || thread.inherited) && <div className="topic-bar-summary"><SummaryNote thread={thread} />{!surface&&thread.summary?.text&&<button className="link-button" onClick={()=>r1.start({source:desk?'工位摘要':project?'会议室摘要':'茶歇室摘要',material:thread.summary!.text,title:thread.title,originDeskId:desk?selectedId:undefined})}>分发摘要</button>}<span className="topic-bar-links">{thread.summary?.proposals?.length ? <button type="button" className="link-button topic-memory" onClick={() => setProposing(true)}><BookmarkPlus size={12} />有 {thread.summary.proposals.length} 条可以记住的事</button> : null}{thread.inherited && !archived && <button type="button" className="link-button topic-uninherit" disabled={busy || state.active || Boolean(compressing) || !snapshot.backendReady} title="当前话题不再带着之前话题的摘要" onClick={() => void uninherit()}><Unlink size={12} />不再延续</button>}{global&&thread.summary && <button type="button" className="link-button topic-handoff" onClick={() => setHandoff({ threadId: thread.id, text: `请根据团队聊天室话题「${thread.title}」的讨论摘要完成任务。\n\n${thread.summary!.text}` })}><Briefcase size={12} />把摘要交给项目</button>}</span></div>}
     </div>}</>}
-    {project && thread?.summary && <div className="room-topic-bar"><div className="topic-bar-summary"><SummaryNote thread={thread} /></div></div>}
+    {project && thread?.summary && <div className="room-topic-bar"><div className="topic-bar-summary"><SummaryNote thread={thread} />{!surface&&thread.summary?.text&&<button className="link-button" onClick={()=>r1.start({source:desk?'工位摘要':project?'会议室摘要':'茶歇室摘要',material:thread.summary!.text,title:thread.title,originDeskId:desk?selectedId:undefined})}>分发摘要</button>}</div></div>}
     {!archived && !personal && !surface?.readOnly && <RoomPresence discussion={discussion} state={state} invited={invited} ready={member => ready(member.executor)}
       locked={state.active || Boolean(discussion && discussion.phase !== 'idle')} busy={busy || Boolean(compressing) || !snapshot.backendReady} onToggle={toggle}
       showNextStep={!surface} flowNextStep={Boolean(project?.flowNextStep)} onConfigure={project?.onConfigureMember}
@@ -428,17 +462,27 @@ export function RoomView({ snapshot, invoke: rawInvoke, onOpenSession, split, fo
       </div>}
       {messages.map((message, index) => <Fragment key={message.id}>{index === dividerIndex && <div className="room-new-divider" role="separator"><span>以下是新消息</span></div>}{(() => {
         if (message.contextOnly) return null;
-        if (message.system || message.author === 'system') return message.link ? <RoomNote key={message.id} message={message} snapshot={snapshot} invoke={invoke} archived={archived} onOpen={(projectId, sessionId) => onOpenSession?.(projectId, sessionId)} /> : <div key={message.id} className="room-system" data-message-id={message.id}>{message.text}</div>;
+        if (message.system || message.author === 'system') return message.link ? <RoomNote key={message.id} message={message} snapshot={snapshot} invoke={invoke} archived={archived} onOpen={(projectId, sessionId) => onOpenSession?.(projectId, sessionId)} /> : <div key={message.id} className="room-system" data-message-id={message.id}>{message.text}
+          {!surface&&message.kind==='summary'&&message.text.trim()&&(!message.status||message.status==='done')&&<button className="link-button" onClick={()=>r1.start({material:message.text,source:'讨论纪要',title:thread?.title,originDeskId:desk?selectedId:undefined})}>分发到工位</button>}
+        </div>;
         if (message.discussionControl) return null;
         const streamed = live.get(message.id) ?? '';
         const text = message.status === 'speaking' ? message.discussionId ? streamed : isRoomPass(streamed) || roomMarkerPending(streamed) || roomReaction(streamed) ? '' : streamed || message.text : message.author==='user'?message.text:readableContent(message.text);
+        const share = text.trim() && !surface && !message.contextOnly && (!message.status||message.status==='done') ? (
+          <span className="r1-share">
+            <button type="button" onClick={()=>r1.start({material:text,source:(desk?'工位':project?'会议室':global?'茶歇室':'汇报')+' · '+name(message),title:thread?.title||'讨论结果',originDeskId:desk?selectedId:undefined})}>分发</button>
+            {desk&&<button type="button" onClick={()=>r1.round({material:text,title:thread?.title,originDeskId:selectedId})}>发起圆桌</button>}
+          </span>
+        ) : null;
         const card = surface?.renderMessage?.(message,text)??personal?.renderMessage?.(message)??(project?.renderFlow && (message.flowPlan || message.flowDecision || message.flowReport || message.jointReview || message.roundtable) ? project.renderFlow(message) : undefined);
-        if (card) return <div key={message.id} className={`room-line flow-line member-${message.author}${enter(message)}`} data-message-id={message.id}>{message.author === 'user' ? <UserAvatar name={name(message)} avatar={profile.avatar} size={30} /> : <Avatar member={team.get(message.author)} id={message.author} size={30} />}<div className="flow-line-body"><span className="room-meta"><strong>{name(message)}</strong><time>{time(message.at)}</time></span><ErrorBoundary area="汇报消息" compact>{card}</ErrorBoundary></div></div>;
+        if (card) return <div key={message.id} className={`room-line flow-line member-${message.author}${enter(message)}`} data-message-id={message.id}>{message.author === 'user' ? <UserAvatar name={name(message)} avatar={profile.avatar} size={30} /> : <Avatar member={team.get(message.author)} id={message.author} size={30} />}<div className="flow-line-body"><span className="room-meta"><strong>{name(message)}</strong><time>{time(message.at)}</time></span><ErrorBoundary area="汇报消息" compact>{card}</ErrorBoundary>{share}</div></div>;
         // A reaction-only turn shows on the message it answered, not as a line of its own.
         if (message.status === 'passed' && message.reaction) return null;
         if (message.status === 'passed') return <details key={message.id} className="room-passed" data-message-id={message.id}><summary>{name(message)} 选择不发言 <time>{time(message.at)}</time></summary><p>这次没有需要补充的内容。判断是否发言仍会使用额度。</p></details>;
-        if (message.author === 'user') return <div key={message.id} className={`room-line mine${enter(message)}`} data-message-id={message.id}>
-          <div className="room-bubble-wrap"><span className="room-meta"><time>{time(message.at)}</time><strong>{name(message)}</strong></span><div className="room-bubble" onContextMenu={event => openMessageMenu(event, messageMenu(message, false))}>{message.text}</div><AttachmentList items={message.attachments} invoke={invoke} align="end" /><Reactions message={message} name={authorName} /><span className="room-tools">{moreButton(message, false)}</span>{personal?.messageActions?.(message,messages)}</div>
+        const inputRun = personal?.kind === 'desk' && message.author === 'user' && message.id.startsWith('desk-user-')
+          ? snapshot.runs.find(item => item.id === message.id.slice('desk-user-'.length)) : undefined;
+        if (message.author === 'user') return <div key={message.id} data-turn-transcript="" className={`room-line mine${enter(message)}`} data-message-id={message.id}>
+          <div className="room-bubble-wrap"><span className="room-meta"><time>{time(message.at)}</time><strong>{name(message)}</strong>{message.followUp==='steer'&&<em>已引导本轮</em>}{inputRun?.status === 'queued' && <em>已排队</em>}{inputRun?.delivery === 'withdrawn' && <em>未发送</em>}</span><div data-user-message-bubble="" className="room-bubble" onContextMenu={event => openMessageMenu(event, messageMenu(message, false))}>{message.text}</div><AttachmentList items={message.attachments} invoke={invoke} align="end" /><Reactions message={message} name={authorName} /><span className="room-tools">{moreButton(message, false)}</span>{share}{personal?.messageActions?.(message,messages)}</div>
           <UserAvatar name={name(message)} avatar={profile.avatar} size={36} />
         </div>;
         const member = team.get(message.author);
@@ -459,7 +503,7 @@ export function RoomView({ snapshot, invoke: rawInvoke, onOpenSession, split, fo
             {message.status === 'failed' && message.error && text && <small className="room-error">{message.error}</small>}
             <Reactions message={message} name={authorName} onToggle={reactable ? emoji => void react(message, emoji) : undefined} />
             {message.status !== 'speaking' && <span className="room-tools">{canReply && <button type="button" className="link-button room-reply-button" aria-label={`回复 ${name(message)} 的消息`} onClick={() => { setReplyTo(message.id); textarea.current?.focus(); }}>回复这条</button>}{moreButton(message, canReply)}</span>}
-            {personal?.messageActions?.(message,messages)}
+            {share}{personal?.messageActions?.(message,messages)}
           </div>
         </div>;
       })()}</Fragment>)}
@@ -468,10 +512,14 @@ export function RoomView({ snapshot, invoke: rawInvoke, onOpenSession, split, fo
     {unseen > 0 && <button type="button" className="room-jump" onClick={jumpToLatest}><ArrowDown size={14} />有 {unseen} 条新消息</button>}
     {!archived && (() => { const roomHint = personal ? '' : compressing && !state.active ? `${compressing.name} 正在整理话题摘要…` : discussion?.phase==='awaiting-host' ? '等你点名' : state.active ? speaking ? `${speaking.name} 正在说话…` : '正在安排发言…' : candidates.length ? '选择要点名的成员' : named.unknown.length ? `未识别点名：${named.unknown.join('、')}` : named.ids.length ? mode==='meeting'?'只请被 @ 的成员回答，之后等你继续':`优先请 ${participants.map(member => member.name).join('、')} 接话，其他在场成员仍可参与` : usable.length ? mode === 'chat' ? '大家自由接话，聊到自然告一段落为止' : handRaise ? '每轮轮流发言后先举手，想补充的再发言' : '每人回答一次后等你，点击整理会议纪要结束' : '先邀请至少一位已准备好的成员'; return <div className="room-composer">
       {(project?.dock ?? surface?.dock) && <div className="room-dock-anchor">{project?.dock ?? surface?.dock}</div>}
+
       {replyTo && <div className="room-reply-note">回复：{messages.find(m => m.id === replyTo)?.text.slice(0,80) ?? '较早消息'} <button type="button" className="link-button" onClick={() => setReplyTo(undefined)}>取消回复</button></div>}
-      <div className={`composer room-input ${attach.dragging ? 'dragging' : ''}`} {...attach.dropTarget}>
+      <div data-composer-surface-variant="room" className={`composer room-input ${attach.dragging ? 'dragging' : ''}`} {...attach.dropTarget}>
+        {peer.panel}
+        {deskActive&&!peer.submit&&<FollowUpChoice hint={followUpHint} disabledReason={disabledReason}/>}
         {attach.dragging && <div className="drop-hint">松开即可附上文件</div>}
         <AttachmentTray items={attach.items} onRemove={attach.remove} />
+        {desk&&!personalLoading&&currentId&&!archived&&<R1Inbox threadId={currentId} invoke={rawInvoke} insert={value=>{composer.update(prev=>({...prev,text:[prev.text,value].filter(Boolean).join('\n\n')}));textarea.current?.focus();}}/>}
         {composer.error&&<p role="status" className="composer-draft-error">{composer.error} <button type="button" className="link-button" onClick={composer.retry}>重试保存草稿</button></p>}
         {discussion?.handRound&&(discussion.phase==='awaiting-host'||discussion.phase==='raising'&&discussion.hostPick&&discussion.handRound.status==='collecting')&&<section className="room-host-choice" aria-label="举手点名">
           <p>{discussion.phase==='raising'?`正在收集举手（${Object.values(discussion.handRound.ballots).filter(b=>!['pending','running'].includes(b.status)).length}/${Object.keys(discussion.handRound.ballots).length} 已完成）。已举手的成员可先点名，未完成的举手会撤回。`:'举手已收集，请选谁接着说。'}</p>
@@ -479,14 +527,14 @@ export function RoomView({ snapshot, invoke: rawInvoke, onOpenSession, split, fo
           <div className="room-host-actions">{discussion.members.filter(id=>discussion.handRound!.ballots[id]?.status==='done'&&(discussion.handRound!.ballots[id].want??0)>0).map(id=><button type="button" className="button small secondary" key={id} disabled={busy||!snapshot.backendReady||!ready(team.get(id)?.executor??'')} onClick={()=>void chooseHand('member',id)}>请 {team.get(id)?.name??'成员'} 发言 · {discussion.handRound!.ballots[id].want}/3</button>)}<button type="button" className="button small quiet" disabled={busy||!snapshot.backendReady||!Object.values(discussion.handRound.ballots).some(b=>b.status==='done'&&(b.want??0)>0)} onClick={()=>void chooseHand('auto')}>按举手自动选</button><button type="button" className="button small quiet" disabled={busy||!snapshot.backendReady} onClick={()=>void chooseHand('skip')}>都不用补充，下一轮</button></div>
         </section>}
         {mentionedWorker&&project?.onTaskRequest&&<label className="room-work-intent">@{mentionedWorker.name}<select aria-label="点名用途" value={workIntent} onChange={e=>setWorkIntent(e.target.value as typeof workIntent)}><option value="ask">只是问问</option><option value="add">安排新任务</option><option value="supplement">补充到 TA 当前的任务</option></select></label>}
-        {candidates.length > 0 && <div className="room-mentions" role="listbox" id="room-mentions" aria-label="点名成员">{candidates.map((member, index) => <button type="button" role="option" id={`room-mention-${index}`} key={member.id} aria-selected={index === mentionIndex % candidates.length} className={index === mentionIndex % candidates.length ? 'selected' : ''} onMouseDown={event => event.preventDefault()} onClick={() => chooseMention(member)}><Avatar member={member} size={24} ring={false} /><span>@{member.name}</span></button>)}</div>}
-        <textarea ref={textarea} value={draft} aria-label={personal?personal.kind==='desk'?'在工位里说话':'在汇报里说话':project ? '在会议室里说话' : '在聊天室里说话'} aria-autocomplete="list" aria-controls={candidates.length ? 'room-mentions' : undefined} aria-activedescendant={candidates.length ? `room-mention-${mentionIndex % candidates.length}` : undefined} placeholder={personal?'写下问题或要求… Enter 发送，Shift + Enter 换行':mode === 'meeting' ? '写下会议议题或随时补充… Enter 发送，Shift + Enter 换行，@ 谁就只请谁回答' : '说点什么… Enter 发送，Shift + Enter 换行，@ 可指定优先接话者'} onChange={event => { setDraft(event.target.value); if(!personal)updateMention(event.target.value, event.target.selectionStart); }} onClick={event => {if(!personal)updateMention(event.currentTarget.value, event.currentTarget.selectionStart);}} onKeyDown={event => {
+        {candidates.length > 0 && <div className="room-mentions" role="listbox" id="room-mentions" aria-label="点名成员">{candidates.map((member, index) => <button type="button" role="option" id={`room-mention-${index}`} key={member.id} aria-selected={index === mentionIndex % candidates.length} className={index === mentionIndex % candidates.length ? 'selected' : ''} onMouseDown={event => event.preventDefault()} onClick={() => chooseMention(member)}><Avatar member={member} size={24} ring={false} /><span>@{member.name}</span>{desk&&<small>{ready(member.executor)?'咨询、传话或复核':'仅传话'}</small>}</button>)}</div>}
+        <textarea ref={textarea} value={draft} aria-label={personal?personal.kind==='desk'?'在工位里说话':'在汇报里说话':project ? '在会议室里说话' : '在聊天室里说话'} aria-autocomplete="list" aria-controls={candidates.length ? 'room-mentions' : undefined} aria-activedescendant={candidates.length ? `room-mention-${mentionIndex % candidates.length}` : undefined} placeholder={noTopic?'可先选择模型和思考强度，开新话题后输入消息…':deskActive?willSteer?'补充当前要求，Enter 引导本轮…':'写下下一轮的要求，Enter 排队…':personal?desk?'输入消息，@ 成员咨询、传话或复核…':'写下问题或要求… Enter 发送，Shift + Enter 换行':mode === 'meeting' ? '写下会议议题或随时补充… Enter 发送，Shift + Enter 换行，@ 谁就只请谁回答' : '说点什么… @ 指定成员，Enter 发送'} onChange={event => { setDraft(event.target.value); if(!personal||desk)updateMention(event.target.value, event.target.selectionStart); }} onClick={event => {if(!personal||desk)updateMention(event.currentTarget.value, event.currentTarget.selectionStart);}} onKeyDown={event => {
           if (candidates.length && ['ArrowDown', 'ArrowUp'].includes(event.key)) { event.preventDefault(); setMentionIndex(index => (index + (event.key === 'ArrowDown' ? 1 : -1) + candidates.length) % candidates.length); }
           else if (candidates.length && event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); chooseMention(candidates[mentionIndex % candidates.length]); }
-          else if (isSendKey(event)) { event.preventDefault(); void send(); }
+          else if (isSendKey(event)) { event.preventDefault(); void send(draft,false,event.metaKey||event.ctrlKey); }
           else if (event.key === 'Escape') setMention(null);
         }} disabled={!snapshot.backendReady || busy || historyOnly || personalLoading || noTopic || !composer.ready} />
-        {historyOnly&&<p className="panel-muted" role="status">{surface?.readOnly?surface.hint:personal?.kind==='report'?'原成员已删除，汇报事实保留。':'这份话题只供阅读；继续工作请新开话题。'}</p>}<div className="composer-bottom"><AttachButton onPick={() => void attach.pick()} busy={attach.busy} disabled={!snapshot.backendReady||!composer.ready||historyOnly} />{!project && !personal && <button type="button" className="composer-tool" aria-label="生成图片" disabled={!canGenerateImage||state.active||busy||sending||Boolean(compressing)||!snapshot.backendReady} title={state.active?'生成图片：先暂停讨论并等待当前发言结束':canGenerateImage?'生成图片：让 Codex 生成或修改一张图片':'生成图片：需要连接支持绘图的 Codex，并允许联网'} onClick={()=>setImageDialog({text:draft,draftVersion:composer.version,attachments:attach.items})}><ImagePlus size={16}/></button>}{personal?.composerControls?.(room)}{!personal&&<div className="composer-mode"><div className="segmented" role="radiogroup" aria-label="聊天方式"><button type="button" role="radio" aria-checked={mode === 'chat'} className={mode === 'chat' ? 'selected' : ''} disabled={state.active} onClick={() => setMode('chat')} title="大家自由接话，不限次数；聊到自然告一段落、大家都同意时会收尾">闲聊</button><button type="button" role="radio" aria-checked={mode === 'meeting'} className={mode === 'meeting' ? 'selected' : ''} disabled={state.active} onClick={() => setMode('meeting')} title="每人回答一次后等你；由你点击整理会议纪要结束">开会</button></div>{mode === 'meeting' && <><label className="room-hand-option" title="一轮回答后举手，每人最多补充一次，没人举手后等你。单人会议不需要举手。举手也计入调用次数。"><input type="checkbox" checked={handRaise&&participants.length>1} disabled={participants.length<2||state.active||discussion?.phase==='awaiting-host'} onChange={e => {setHandRaise(e.target.checked);if(e.target.checked)setHostPick(true);}} />举手模式</label>{handRaise&&<label className="room-hand-option"><input type="checkbox" checked={hostPick} disabled={state.active||discussion?.phase==='awaiting-host'} onChange={e=>setHostPick(e.target.checked)}/>举手后由我点名</label>}</>}</div>}<span className="composer-hint" title={personal?undefined:roomHint}>{personal?personal.kind==='desk'?personalSession?.restoredHistoryOnly?'只读历史':personalSession&&!personalSession.writeMode?'只读查看当前文件夹':personalSession?.workspaceKind==='original'?'直接读写当前文件夹':'在任务副本中工作，应用后写回原文件夹':'只读回答；改要求请通过任务按钮确认':roomHint}{composer.hasDraft?' · 草稿已保留':''}</span>{!personal&&(discussion&&discussion.phase!=='idle'?discussion.style!=='chat':mode==='meeting')&&<button type="button" className={`button small ${discussion?.phase==='waiting_user'&&!discussion.questions.some(q=>q.to==='user'&&pendingDiscussionQuestion(q))?'primary':'secondary'} composer-minutes`} aria-label="整理会议纪要" disabled={!snapshot.backendReady||stopping||minutesBusy||historyOnly||!hasMeetingRemarks(discussion,messages)||discussion?.phase==='summarizing'||!minutesMembers.length} onClick={()=>void openMinutes()}><FileStack size={15}/>整理会议纪要</button>}{(stopping||surface?.active||state.active||compressing||state.generatingImage||discussion&&['talking','raising','awaiting-host','closing','summarizing'].includes(discussion.phase))&&<button type="button" className="button small stop-button" aria-label="中止当前对话" disabled={!snapshot.backendReady||stopping} onClick={()=>{setStopping(true);void invoke('room.stop').catch(()=>{}).finally(()=>setStopping(false));}}><StopCircle size={15}/>中止</button>}<button type="button" className="send-button room-send" aria-label={personal?personal.kind==='desk'?'发送到工位':'发送到汇报':mode === 'meeting' && !(discussion && discussion.phase !== 'idle') ? '开始会议' : '发送到聊天室'} disabled={(!draft.trim() && !attach.items.length) || sending || busy || (state.active && state.mode !== 'discuss') || Boolean(compressing) || (!usable.length && !discussion)  || !snapshot.backendReady || historyOnly || personalLoading || noTopic || !composer.ready} onClick={() => void send()}>{sending ? <LoaderCircle size={15} className="spin" /> : <Send size={15} />}</button></div>
+        {historyOnly&&<p className="panel-muted" role="status">{disconnected?'原连接已删除，历史记录已保留。请为人物卡关联可用程序后新开话题。':surface?.readOnly?surface.hint:personal?.kind==='report'?'原成员已删除，汇报事实保留。':'这份话题只供阅读；继续工作请新开话题。'}</p>}<div className="composer-bottom">{desk&&!noTopic&&peer.pool.length>0&&!peer.submit&&<button type="button" className="composer-tool" aria-label="点名其他成员" title="咨询、传话或监督复核" disabled={personalLoading||historyOnly||!composer.ready} onClick={()=>{const value=draft+'@';setDraft(value);updateMention(value,value.length);textarea.current?.focus();}}>@</button>}<AttachButton onPick={() => void attach.pick()} busy={attach.busy} disabled={!snapshot.backendReady||!composer.ready||historyOnly} />{!project && !personal && <button type="button" className="composer-tool" aria-label="生成图片" disabled={!canGenerateImage||state.active||busy||sending||Boolean(compressing)||!snapshot.backendReady} title={state.active?'生成图片：先暂停讨论并等待当前发言结束':canGenerateImage?'生成图片：让 Codex 生成或修改一张图片':'生成图片：需要连接支持绘图的 Codex，并允许联网'} onClick={()=>setImageDialog({text:draft,draftVersion:composer.version,attachments:attach.items})}><ImagePlus size={16}/></button>}{!personal&&<div className="composer-mode"><div className="segmented" role="radiogroup" aria-label="聊天方式"><button type="button" role="radio" aria-checked={mode === 'chat'} className={mode === 'chat' ? 'selected' : ''} disabled={state.active} onClick={() => setMode('chat')} title="大家自由接话，不限次数；聊到自然告一段落、大家都同意时会收尾">闲聊</button><button type="button" role="radio" aria-checked={mode === 'meeting'} className={mode === 'meeting' ? 'selected' : ''} disabled={state.active} onClick={() => setMode('meeting')} title="每人回答一次后等你；由你点击整理会议纪要结束">开会</button></div>{mode === 'meeting' && <><label className="room-hand-option" title="一轮回答后举手，每人最多补充一次，没人举手后等你。单人会议不需要举手。举手也计入调用次数。"><input type="checkbox" checked={handRaise&&participants.length>1} disabled={participants.length<2||state.active||discussion?.phase==='awaiting-host'} onChange={e => {setHandRaise(e.target.checked);if(e.target.checked)setHostPick(true);}} />举手模式</label>{handRaise&&<label className="room-hand-option"><input type="checkbox" checked={hostPick} disabled={state.active||discussion?.phase==='awaiting-host'} onChange={e=>setHostPick(e.target.checked)}/>举手后由我点名</label>}</>}</div>}<span className="composer-hint" title={personal?undefined:roomHint}>{peer.submit?peer.relay?'只传话，不执行':'只读回复 · 不操作文件':personal?personal.kind==='desk'?noTopic?'选择将用于下一个话题':personalSession?.restoredHistoryOnly?'只读历史':personalSession&&!personalSession.writeMode?'只读查看当前文件夹':personalSession?.workspaceKind==='original'?'直接读写当前文件夹':'在任务副本中工作，应用后写回原文件夹':'只读回答；改要求请通过任务按钮确认':roomHint}{composer.hasDraft?' · 草稿已保留':''}</span>{!peer.submit&&personal?.composerControls?.(room)}{!personal&&(discussion&&discussion.phase!=='idle'?discussion.style!=='chat':mode==='meeting')&&<button type="button" className={`button small ${discussion?.phase==='waiting_user'&&!discussion.questions.some(q=>q.to==='user'&&pendingDiscussionQuestion(q))?'primary':'secondary'} composer-minutes`} aria-label="整理会议纪要" disabled={!snapshot.backendReady||stopping||minutesBusy||historyOnly||!hasMeetingRemarks(discussion,messages)||discussion?.phase==='summarizing'||!minutesMembers.length} onClick={()=>void openMinutes()}><FileStack size={15}/>整理会议纪要</button>}{(stopping||surface?.active||state.active||deskActive||compressing||state.generatingImage||discussion&&['talking','raising','awaiting-host','closing','summarizing'].includes(discussion.phase))&&<button type="button" className="button small stop-button" aria-label="中止当前对话" disabled={!snapshot.backendReady||stopping||(desk&&sending)} onClick={()=>{setStopping(true);void invoke('room.stop').catch(()=>{}).finally(()=>setStopping(false));}}><StopCircle size={15}/>中止</button>}{deskActive && !peer.submit && <button type="button" className="button small secondary" disabled={!hasInput || !canSend} title="中止本轮，撤回尚未执行的消息，并发送这条消息" onClick={() => void send(draft, true)}>打断并发送</button>}{noTopic?<button type="button" className="desk-begin" disabled={busy||personalLoading||!snapshot.backendReady} onClick={()=>setNewTopic({})}>创建话题</button>:<button type="button" className="send-button room-send" title={peer.label??(deskActive?(willSteer?'引导本轮':'加入队列'):undefined)} aria-label={peer.label??(personal?personal.kind==='desk'?'发送到工位':'发送到汇报':mode === 'meeting' && !(discussion && discussion.phase !== 'idle') ? '开始会议' : '发送到聊天室')} disabled={!hasInput || !canSend} onClick={e => void send(draft,false,e.metaKey||e.ctrlKey)}>{sending ? <LoaderCircle size={15} className="spin" /> : <Send size={15} />}</button>}</div>
       </div>
     </div>; })()}
     {panel && <TopicPanel onChanged={() => setReloads(n => n + 1)} snapshot={personal?{...snapshot,room}:snapshot} personal={Boolean(personal)} historyOnly={historyOnly} selectedId={selectedId} usable={writers} invoke={invoke} busy={busy}

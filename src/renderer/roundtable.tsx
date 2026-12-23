@@ -1,3 +1,6 @@
+import {RoomBackdrop} from "./room-backdrop";
+import {RoomGem} from "./room-gem";
+import {useR1} from './r1';
 import {plainFlowError,readableContent} from '../shared/content-presentation';
 import { ActiveRunProgress } from './run-progress';
 import {useCallback,useEffect,useRef,useState} from 'react';
@@ -24,17 +27,17 @@ const SLOT_STATE:Record<string,string>={queued:'排队中',running:'还在写',s
 const RECORD_STATE:Record<string,string>={...SLOT_STATE,completed:'已完成'};
 const adoptable=(slot:{status:string;opinion?:{proposal?:string}})=>slot.status==='completed'&&Boolean(slot.opinion?.proposal?.trim());
 const STATUS:Record<RoundtableTopic['status'],string>={preparing:'准备材料',reviewing:'独立评审',discussing:'审议讨论',conclusion:'待确认结论',confirmed:'结论已确认',ended:'已结束',blocked:'需要核对'};
-export interface RoundtableRequest {projectId?:string;source?:Omit<RoundtableSource,'projectId'>;topicId?:string;nonce:number}
+export interface RoundtableRequest {originDeskId?:string;brief?:string;briefTitle?:string;projectId?:string;source?:Omit<RoundtableSource,'projectId'>;topicId?:string;nonce:number}
 
 function NewTopic({snapshot,invoke,request,onClose,onOpen}:{snapshot:Snapshot;invoke:Invoke;request?:RoundtableRequest;onClose:()=>void;onOpen:(id:string)=>void}){
-  const team=useTeam(),ready=team.members.filter(m=>runnable(snapshot.providers.find(p=>p.id===m.executor))),[kind,setKind]=useState<RoundtableKind>('review'),[title,setTitle]=useState(''),[body,setBody]=useState(''),[directory,setDirectory]=useState('');
+  const team=useTeam(),ready=team.members.filter(m=>runnable(snapshot.providers.find(p=>p.id===m.executor))),[kind,setKind]=useState<RoundtableKind>('review'),[title,setTitle]=useState(request?.briefTitle?.slice(0,64)??''),[body,setBody]=useState(request?.brief??''),[directory,setDirectory]=useState('');
   const [members,setMembers]=useState(ready.map(m=>m.id)),[lead,setLead]=useState(ready[0]?.id??''),[chooser,setChooser]=useState('user'),[path,setPath]=useState(''),[handRaise,setHandRaise]=useState(false),[hostPick,setHostPick]=useState(true),[peer,setPeer]=useState(true),[author,setAuthor]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState(''),[sourceAuthor,setSourceAuthor]=useState<string>(),[sourceTitle,setSourceTitle]=useState(''),[sourceLoading,setSourceLoading]=useState(Boolean(request?.source));
   const [startingRequestId,setStartingRequestId]=useState(''),opened=useRef(false);
   useEffect(()=>{const pending=snapshot.roundtable?.topics.find(t=>t.openingRequestId===startingRequestId);if(startingRequestId&&pending&&!opened.current){opened.current=true;onOpen(pending.id);onClose();}},[startingRequestId,snapshot.roundtable?.topics]);
   const attach=useAttachments(invoke),source=request?.source&&request.projectId?{...request.source,projectId:request.projectId}:undefined;
   useEffect(()=>{let current=true;if(source)void invoke<{text:string;label?:string;authorMemberId?:string}>('roundtable.material',{source}).then(d=>{if(current){setSourceAuthor(d.authorMemberId);setSourceTitle((d.label??d.text).slice(0,150));setTitle((d.label??d.text).split('\n')[0].slice(0,64));setSourceLoading(false);}}).catch(e=>{if(current){setError((e as Error).message);setSourceLoading(false);}});return()=>{current=false;};},[request?.nonce]);
   const reviewers=members.filter(id=>kind!=='review'||id!==sourceAuthor),cost=jointCost(reviewers.length,kind==='review'?'artifact':'proposal',peer,kind==='review'&&Boolean(sourceAuthor)&&author);
-  async function start(){setBusy(true);setError('');const requestId=crypto.randomUUID();setStartingRequestId(requestId);try{const params={requestId,title,kind,memberIds:reviewers,synthesizerId:lead,chooser,deliverablePath:kind==='candidates'&&path.trim()?path.trim():undefined,handRaise,hostPick,peerReview:peer,authorReply:author,material:{text:body,attachments:attach.items,directory:directory||undefined,...(source?{source}:{})}};
+  async function start(){setBusy(true);setError('');const requestId=crypto.randomUUID();setStartingRequestId(requestId);try{const params={requestId,title,kind,originDeskId:request?.originDeskId,memberIds:reviewers,synthesizerId:lead,chooser,deliverablePath:kind==='candidates'&&path.trim()?path.trim():undefined,handRaise,hostPick,peerReview:peer,authorReply:author,material:{text:body,attachments:attach.items,directory:directory||undefined,...(source?{source}:{})}};
     const d=await invoke<RoundtableDetail>(source?'project.toRoundtable':'roundtable.open',source?{...params,projectId:source.projectId,source}:params);if(!opened.current){opened.current=true;onOpen(d.topic.id);onClose();}}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
   return <Modal title="开圆桌议题" subtitle="独立评审、比稿或方案比较，不需要项目或工作流程。" onClose={()=>{if(!busy)onClose();}} className="joint-start roundtable-start"><div className="modal-body joint-form" {...attach.dropTarget}>
     <label>议题类型<select aria-label="圆桌议题类型" value={kind} onChange={e=>setKind(e.target.value as RoundtableKind)}>{Object.entries(KINDS).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
@@ -54,6 +57,7 @@ function NewTopic({snapshot,invoke,request,onClose,onOpen}:{snapshot:Snapshot;in
 }
 
 export function RoundtableView({snapshot,invoke,request,onHandled,onProject}:{snapshot:Snapshot;invoke:Invoke;request?:RoundtableRequest;onHandled:()=>void;onProject:(projectId:string)=>void}){
+  const r1=useR1();
   const topics=snapshot.roundtable?.topics??[],[selected,setSelected]=useState(snapshot.roundtable?.currentTopicId??''),[detail,setDetail]=useState<RoundtableDetail>(),[opening,setOpening]=useState(false),[newRequest,setNewRequest]=useState<RoundtableRequest>(),[manage,setManage]=useState(false),[menu,setMenu]=useState<MenuState>(null),[deleting,setDeleting]=useState<RoundtableTopic>(),[ending,setEnding]=useState(false),[renaming,setRenaming]=useState(''),[compare,setCompare]=useState(false),[handoff,setHandoff]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const team=useTeam(),records=useRef<MenuItem[]>([]),generation=useRef(0),deletingId=useRef(''),selection=useRef(selected),topicIds=useRef(new Set<string>()),stamp=topics.find(t=>t.id===selected),name=(id:string)=>team.get(id)?.name??id;
   topicIds.current=new Set(topics.map(t=>t.id));selection.current=selected;
@@ -91,10 +95,24 @@ export function RoundtableView({snapshot,invoke,request,onHandled,onProject}:{sn
     {d?.slots.filter(s=>s.status==='blocked').map(slot=><div key={slot.id} data-roundtable-recovery><p>{name(slot.memberId)} · {plainFlowError(slot.error)}</p><RoundtableRecovery slot={slot} busy={busy} onResolve={(choice,evidence,acknowledgeUnknown)=>void act('roundtable.resolve',{slotId:slot.id,choice,evidence,acknowledgeUnknown})}/></div>)}
     {detail?.revealed&&<details><summary>互评、作者答复与争议验证记录</summary>{d?.slots.filter(s=>s.stage!=='independent').map(s=><section key={s.id}><strong>{JOINT_STAGE_LABELS[s.stage]} · {name(s.memberId)} · {RECORD_STATE[s.status]??s.status}</strong>{s.stage==="peer"&&<p className="task-meta" aria-label={`${name(s.memberId)} 的互评对象`}>互评对象：{peerReviewTargets(s,d?.slots??[]).map(target=>`方案 ${target.letter}（${name(target.memberId)}）`).join("；")||"对应候选记录不可用"}</p>}<Markdown text={s.stage==='peer'?labelPeerLetters(s.opinion?.summary??'',peerReviewTargets(s,d?.slots??[]),name):s.summary?readable(s.summary.summary):(s.opinion?.summary??s.verification?.summary??'')}/><JointReplyNotes label={name(s.memberId)} notes={[...(s.opinion?.replyNotes??[]),...(s.opinion?.unverifiedItems??[]),...(s.summary?.replyNotes??[]),...(s.verification?.replyNotes??[])]}/>{s.responses?.map(r=><p key={r.findingId}>{r.stance}：{r.reason} · {r.evidence}</p>)}{s.inputLimits?.map(limit=><p key={limit} className="task-meta bad">{limit}</p>)}</section>)}</details>}
   </section>;
+  const resolved=topic&&detail?.revealed&&review?.status==='completed'&&d;
+  const final=topic?.conclusion?.body||review?.conclusion?.userSummary||review?.conclusion?.summary;
+  function shareReview(){
+    if(!resolved||!topic)return;
+    const notes=resolved.slots.map(s=>{
+      const content=[s.opinion?.userSummary||s.opinion?.summary,s.opinion?.proposal,s.summary?.userSummary||s.summary?.summary,
+        s.opinion?.unverifiedItems?.join('\n'),s.skippedByUser?.evidence].filter(Boolean).join('\n');
+      return content&&('【'+JOINT_STAGE_LABELS[s.stage]+' · '+name(s.memberId)+'】\n'+content);
+    }).filter(Boolean);
+    const decisions=resolved.decisions.map(d=>[d.title,d.reason,d.answer?.opinion].filter(Boolean).join(' · '));
+    const full=[final,...notes,...decisions].filter(Boolean).join('\n\n');
+    r1.start({title:topic.title,material:final||full,expanded:final?full:undefined,source:topic.confirmedConclusionId&&topic.conclusion?.id===topic.confirmedConclusionId?'圆桌 · 已确认结论':'圆桌 · 评审记录（未确认）',originDeskId:topic.originDeskId});
+  }
   async function exportTopic(){if(topic)try{const r=await invoke<{title:string;content:string}>('roundtable.export',{topicId:topic.id});await invoke('file.save',{name:'圆桌 '+r.title+'.md',content:r.content});}catch{}}
-  return <main className="roundtable-room" aria-label="圆桌"><div className="room-top roundtable-top"><header className="room-head"><span className="room-icon"><Users size={20}/></span><div className="room-title"><h1>圆桌</h1><p>先各自准备，再公开审议；工程与非工程材料都可以。</p></div></header>
+  return <main className="roundtable-room" aria-label="圆桌"><RoomBackdrop meeting/><div className="room-top roundtable-top"><header className="room-head"><RoomGem meeting/><div className="room-title"><h1>圆桌</h1><p>先各自准备，再公开审议；工程与非工程材料都可以。</p></div></header>
     <div className="room-topic-bar"><label className="topic-picker"><span>议题</span><select aria-label="圆桌议题记录" value={selected} disabled={!topics.length} onChange={e=>void select(e.target.value)}>{!topics.length&&<option value="">还没有议题</option>}{topics.map(t=><option key={t.id} value={t.id}>{t.archivedAt?'归档 · ':''}{t.title} · {STATUS[t.status]}</option>)}</select></label>
       <button className="button small secondary" onClick={()=>{setNewRequest(undefined);setOpening(true);}}><MessageSquarePlus size={14}/>开新议题</button>
+      {resolved&&<button className="button small primary" onClick={shareReview}>分发到工位</button>}
       <button className="icon-button topic-more" aria-label="圆桌议题操作" aria-haspopup="menu" title="议题管理和导出" disabled={!topic} onClick={event=>{const rect=event.currentTarget.getBoundingClientRect();setMenu({x:rect.left,y:rect.bottom+6,items:[{label:'议题管理',icon:<Archive size={14}/>,onSelect:()=>setManage(true)},{label:'导出圆桌议题',icon:<Download size={14}/>,disabled:busy,onSelect:()=>void exportTopic()},...records.current]});}}><MoreHorizontal size={16}/></button>
       {topic&&<span className="topic-status" title={hint}>{KINDS[topic.kind]} · {STATUS[topic.status]}</span>}</div></div>{error&&<p role="alert" className="task-meta bad">{error}</p>}
     <ContextMenu menu={menu} onClose={()=>setMenu(null)}/>

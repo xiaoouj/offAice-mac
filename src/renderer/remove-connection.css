@@ -1,0 +1,18 @@
+dialog.connection-removal.modal {width:min(530px,92vw);margin:auto;padding:0;color:var(--ink);overflow:hidden;app-region:no-drag}
+dialog.connection-removal:not([open]) {display:none}
+.connection-removal::backdrop {background:#1610225c;backdrop-filter:blur(7px)}
+.connection-removal .modal-header {align-items:center;overflow-wrap:anywhere}
+.connection-removal .modal-body {font-size:var(--fs-base);line-height:1.6;gap:12px}
+.connection-removal p {margin:0;color:var(--ink-2)}
+.connection-removal .removal-hint {font-size:var(--fs-md);color:var(--ink-3)}
+.removal-icon {width:38px;height:38px;display:grid;place-items:center;border-radius:13px;background:var(--bad-soft);color:var(--bad)}
+.removal-members {border:1px solid var(--line);border-radius:var(--r-md)}
+.removal-members .field {display:grid;grid-template-columns:auto minmax(60px,1fr) minmax(180px,57%);gap:10px;align-items:center;padding:10px 12px}
+.removal-members .field+.field {border-top:1px solid var(--line)}
+.removal-members .field>span:nth-child(2) {overflow-wrap:anywhere}
+.removal-members small {display:block}
+.removal-members select {min-width:0}
+.connection-removal [role=alert] {color:var(--bad)}
+.connection-footer {display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:space-between;margin-top:12px;padding-top:10px;border-top:1px solid var(--line);font-size:var(--fs-sm);color:var(--ink-3)}
+.connection-footer .remove-connection {margin-left:auto}
+.connection-footer .remove-connection:hover {background:var(--bad-soft)}

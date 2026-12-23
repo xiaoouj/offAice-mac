@@ -1,3 +1,4 @@
+import meetingImage from "./assets/rooms/meeting.webp";
 import { useEffect, useState } from 'react';
 import { routinePeriod } from '../shared/life';
 import type { RoutinePeriod } from '../shared/types';
@@ -18,7 +19,7 @@ export function setRoomBackdropEnabled(on: boolean) {
 }
 
 /** The room behind the chat: all four pictures stay loaded and the current one fades in, so the hour turning is a slow change of light. */
-export function RoomBackdrop({ now = () => new Date() }: { now?: () => Date }) {
+export function RoomBackdrop({ meeting=false, now = () => new Date() }: { meeting?:boolean; now?: () => Date }) {
   const [on, setOn] = useState(roomBackdropEnabled), [period, setPeriod] = useState(() => routinePeriod(now().getHours()));
   useEffect(() => {
     const timer = window.setInterval(() => setPeriod(routinePeriod(now().getHours())), 60_000);
@@ -28,6 +29,6 @@ export function RoomBackdrop({ now = () => new Date() }: { now?: () => Date }) {
   }, []);
   if (!on) return null;
   return <div className="room-backdrop" aria-hidden="true" data-period={period}>
-    {(Object.keys(ROOMS) as RoutinePeriod[]).map(id => <div key={id} className={`room-backdrop-layer ${id === period ? 'current' : ''}`} style={{ backgroundImage: `url(${ROOMS[id]})` }} />)}
+    {meeting ? <div className="room-backdrop-layer meeting-light current" style={{backgroundImage:"url("+meetingImage+")"}}/> : (Object.keys(ROOMS) as RoutinePeriod[]).map(id => <div key={id} className={`room-backdrop-layer ${id === period ? 'current' : ''}`} style={{ backgroundImage: `url(${ROOMS[id]})` }} />)}
   </div>;
 }

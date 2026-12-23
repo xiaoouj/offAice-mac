@@ -15,6 +15,7 @@ export type RoundtableKind='review'|'candidates'|'proposals';
 export interface RoundtableSource {projectId:string;planId?:string;roundId?:string;integrationId?:string;submissionId?:string;runId?:string;path?:string;version?:VersionRef}
 export interface RoundtableMaterial {text?:string;attachments?:Attachment[];directory?:string;source?:RoundtableSource}
 export interface RoundtableTopic {
+  originDeskId?:string;
   id:string;title:string;kind:RoundtableKind;roomId:Extract<RoomId,`roundtable:${string}`>;projectId:string;revision:number;createdAt:string;updatedAt:string;
   status:'preparing'|'reviewing'|'discussing'|'conclusion'|'confirmed'|'ended'|'blocked';archivedAt?:string;error?:string;restoredHistoryOnly?:boolean;inputLimits?:string[];pauseRequested?:boolean;openingRequestId?:string;
   material:RoundtableMaterial;materialVersion?:VersionRef;reviewId?:string;memberIds:string[];leadMemberId:string;handRaise:boolean;hostPick:boolean;

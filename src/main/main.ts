@@ -1,9 +1,12 @@
+import {LocalTools,isolatePreview} from './workbench-tools';
+import {scanMigration,applyMigration} from './migrate';
 import {applySnapshotPatch,acceptSnapshot} from '../shared/snapshot-sync';
 import { OPENABLE_DOCUMENT } from '../shared/round-results';
 import { catalogEntry, catalogProvider } from '../shared/executor-catalog';
 import { app, BrowserWindow, dialog, ipcMain, shell, screen, utilityProcess, MessageChannelMain, safeStorage, Tray, Menu, nativeImage, nativeTheme, powerMonitor, protocol, net, type UtilityProcess } from 'electron';
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import {portraitRelief} from './portrait-relief';
 import { RENDERER_METHODS } from '../shared/rpc-methods';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -41,10 +44,10 @@ catch (error) {
 
 const dist = path.dirname(fileURLToPath(import.meta.url));
 const root = path.dirname(dist);
-if(process.platform==='darwin')app.setName('AIROOM Mac Beta');
+if(process.platform==='darwin')app.setName('AIROOM R1');
 // Avoid Electron's lazy userData lookup before configuring a writable profile.
 // User-profile storage avoids MSIX AppData redirection by desktop agent hosts.
-const dailyData = path.join(process.env.USERPROFILE || app.getPath('home'), process.platform==='darwin'?'.airoom-mac-beta':'.airoom', 'data');
+const dailyData = path.join(process.env.USERPROFILE || app.getPath('home'), process.platform==='darwin'?'.airoom-r1':'.airoom', 'data');
 const dataDirectory = process.env.AIROOM_DATA_DIR || (app.isPackaged ? dailyData : path.join(root, '.airoom'));
 // Electron's native instance lock is scoped to userData. Keep it stable across
 // development, packaged copies and launchers with different AIROOM_DATA_DIRs.
@@ -95,7 +98,7 @@ const macRuntime=path.join(process.resourcesPath,'node-runtime','bin','node');
 const bundledNode=process.platform==='darwin'&&app.isPackaged?macRuntime:process.execPath;
 if(!existsSync(bundledNode))throw new Error('随包 Node.js 运行环境缺失，请重新解压完整 Beta。');
 process.env.AIROOM_BUNDLED_NODE_EXE=bundledNode;
-process.env.AIROOM_BUNDLED_NODE_VERSION=bundledNode===macRuntime?'26.6.0':process.versions.node;
+process.env.AIROOM_BUNDLED_NODE_VERSION=bundledNode===macRuntime?'26.15.0':process.versions.node;
 process.env.AIROOM_NODE_EXE=bundledNode;
 if(process.platform==='darwin')process.env.PATH=[path.dirname(bundledNode),'/opt/homebrew/bin','/usr/local/bin',path.join(app.getPath('home'),'.local','bin'),process.env.PATH].filter(Boolean).join(path.delimiter);
 process.env.AIROOM_DATA_DIRECTORY=dataDirectory;
@@ -235,6 +238,7 @@ function startBackend() {
   logStartup(`backend-starting generation=${generation}`);
   push({type:'backend',ready:false,message:'执行服务正在启动，准备好后即可操作。'});
   const env = buildEnvironment(lastSnapshot?.settings || DEFAULT_SETTINGS);
+
   const channel = new MessageChannelMain(); port = channel.port1;
   worker = utilityProcess.fork(path.join(dist, 'worker.mjs'), [], { cwd: root, env, serviceName: 'AIROOM 执行服务', stdio: 'pipe' });
   const ownWorker=worker,ownPort=port;let resyncPending=false;
@@ -282,21 +286,27 @@ async function restartBackend() {
   startBackend();
   return { detail: '执行服务正在重新启动，旧任务会保留为中断或待核对，不会重发。' };
 }
-async function restoreData(params:any){
+async function restoreData(params:any,migration=false){
+  const home=app.getPath('home');
+  if(migration){
+    if(!['beta','modern'].includes(params?.source)||params.confirm!==true||!params.signature)throw Error('请先选择版本并预览。');
+    const scan=scanMigration(params.source,home,dataDirectory);
+    if(scan.imported||!scan.available||params.signature!==scan.signature)throw Error('此版本已导入或资料已改变，请刷新。');
+  }else
   if(params?.confirm!==true||typeof params?.token!=='string')throw new Error('请先预览、校验备份并明确确认恢复。');
   if(restoring)throw new Error('资料正在恢复，请等待本次操作完成。');
   if(loginChildren.size||loginStarting.size)throw new Error('成员登录仍在进行，请完成或结束登录后再恢复。');
   restoring=true;let paused=false,closed=false,closingWorker:UtilityProcess|undefined;
   try{
-    await backups.verifyPrepared(params.token);
+    if(!migration)await backups.verifyPrepared(params.token);
     await request('internal.restore.begin');paused=true;
     const before=await request('internal.backup.beforeRestore',{},rpcTimeout('backup.create')) as BackupEntry;
-    await backups.verifyPrepared(params.token);
+    if(!migration)await backups.verifyPrepared(params.token);
     closingWorker=worker;closed=true;
     await request('internal.close',{},30000);
     await waitRestoreWorkerExit(closingWorker,15000);
     port?.close();port=undefined;worker=undefined;ready=false;
-    const result=await backups.apply(params.token,before.id);
+    const result=migration?{...await applyMigration(params.source,home,dataDirectory,params.signature,params.login===true,safeStorage),backup:before.id}:await backups.apply(params.token,before.id);
     lastSnapshot=undefined;startBackend();
     const deadline=Date.now()+45000;while(!ready&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,100));
     return ready?result:{...result,detail:'资料已恢复，但执行服务尚未就绪。请重新启动应用；自动功能保持暂停。'};
@@ -333,6 +343,7 @@ async function login(provider: string) {
   loginStarting.delete(provider);
   let opened = false;
   let loginSucceeded=false;
+  let loginFailure:string|undefined;
   const open = (url:string) => { if(!opened&&providerLoginState.update(provider,token,{phase:'waiting',message:'请在浏览器完成授权，也可以重新打开授权页或取消。',url})){opened=true;void shell.openExternal(url).catch(()=>push({type:'backend',ready,message:'官方登录页面未能打开，请点击“打开官方授权页面”重试。'}));} };
   const show = (text:string) => {if(/报告登录完成/.test(text))loginSucceeded=true;push({type:'backend',ready,message:`${provider} 登录：${text}`});};
   if(provider==='codex'){
@@ -345,11 +356,29 @@ async function login(provider: string) {
       try{
         const value=JSON.parse(line.slice(19));
         if(value.type==='login-url'&&!opened){const url=new URL(value.url);if(url.origin==='https://platform.deepseek.com'&&url.pathname==='/dsh/authorize'&&!url.username&&!url.password)open(url.href);}
-        else if(value.type==='phase')push({type:'backend',ready,message:`DSH 独立登录：${value.phase}${value.code?'（'+value.code+'）':''}`});
+        else if(value.type==='phase'){
+          if(value.phase==='initializing'&&!opened)providerLoginState.update(provider,token,{phase:'starting',message:'正在向 DeepSeek 请求授权页面…'});
+          if(value.phase==='exchanging'||value.phase==='committing')providerLoginState.update(provider,token,{phase:'waiting',message:'已收到浏览器回调，正在确认 DeepSeek 登录…'});
+          if(value.phase==='failed'||value.phase==='expired'||value.phase==='cancelled'){
+            const reasons=new Map([
+              ['network','无法连接 DeepSeek，请检查网络和代理后重试。'],
+              ['no-response','DeepSeek 没有响应，请检查网络后重试。'],
+              ['protocol','未能验证 DeepSeek 授权响应，请检查 DSH 版本后重试。'],
+              ['storage','无法保存 DeepSeek 登录状态，请检查本机存储空间和目录权限。'],
+              ['expired','授权链接已过期，请重新登录。'],
+              ['cancelled','已取消 DeepSeek 登录。']
+            ]);
+            loginFailure=reasons.get(value.code||value.phase)||'DeepSeek 登录失败，请重新登录。';
+          }
+        }
         else if(value.type==='status'){loginSucceeded=value.authenticated===true;push({type:'backend',ready,message:value.authenticated?'DSH 独立账号已登录':'DSH 登录状态：'+value.state});}
       }catch{push({type:'backend',ready,message:'DSH 登录组件返回无效状态'});}
     });
-    child.stderr?.resume();child.once('close',()=>lines.close());
+    child.stderr?.resume();
+    child.once('close',()=>{
+      lines.close();
+      if('patchFile' in launch)try{rmSync(String(launch.patchFile),{force:true});}catch{/* Temporary login patch cleanup is best effort. */}
+    });
   }else{for(const stream of [child.stdout,child.stderr]){const output=loginOutput(provider,open,show);stream?.on('data',(chunk:Buffer)=>output.write(chunk));stream?.on('end',()=>output.end());}}
   child.on('error',()=>providerLoginState.update(provider,token,{phase:'failed',message:'官方登录程序启动失败，请检查程序路径。'}));
   child.once('close',code=>{
@@ -358,8 +387,8 @@ async function login(provider: string) {
     const completed=loginSucceeded&&(provider==='codex'||code===0);
     // DSH stores its grant before the login process finishes its own profile read, so an
     // unfinished DSH login is settled by the connection check rather than by the exit code.
-    const unfinished='官方登录没有完成，可以重新登录。',recheck=!completed&&provider==='dsh'&&ready;
-    const accepted=providerLoginState.update(provider,token,{phase:completed?'completed':'failed',message:completed?'官方程序报告登录完成，正在检查连接。':recheck?'登录程序没有报告完成，正在核对账号是否已经登录…':unfinished});
+    const unfinished=loginFailure||'官方登录没有完成，可以重新登录。',recheck=!completed&&provider==='dsh'&&ready;
+    const accepted=providerLoginState.update(provider,token,{phase:completed?'completed':'failed',message:completed?'官方程序报告登录完成，正在检查连接。':recheck&&!loginFailure?'登录程序没有报告完成，正在核对账号是否已经登录…':unfinished});
     if(ready)void request('internal.provider.loginEnd',{provider}).then(async()=>{
       if(!accepted||!completed&&!recheck)return;
       // The first check after a fresh install starts the program cold: give it the probe budget.
@@ -376,11 +405,18 @@ async function login(provider: string) {
   return { started: true, detail: '正在准备官方登录，可在下方查看进度或取消。' };
 }
 const methods = new Set<string>(RENDERER_METHODS);
+const localTools=new LocalTools();
 function registerIpc() {
   ipcMain.handle('airoom:invoke', async (event, method: string, params: any) => {
     if (event.sender !== window?.webContents || event.senderFrame !== event.sender.mainFrame || !methods.has(method)) throw new Error('不允许的工作台请求');
     if(restoring&&!['snapshot','renderer.error','window.show','window.attention'].includes(method))throw new Error('正在恢复资料，请等待恢复完成。');
+    if(method.startsWith('tool.'))return localTools.invoke(window!,method,params,lastSnapshot);
     if(method==='backup.create'&&(loginChildren.size||loginStarting.size))throw new Error('成员登录仍在进行，请完成或结束登录后再备份。');
+    if(method==='r1.migration.scan')return (['beta','modern'] as const).map(source=>{
+      try{return scanMigration(source,app.getPath('home'),dataDirectory);}
+      catch{return {source,available:false,imported:false,names:[],connections:[],login:[],signature:'',skipped:['版本不兼容或资料暂不可读']};}
+    });
+    if(method==='r1.migration.apply')return restoreData(params,true);
     if(method==='backup.prepare')return backups.prepare(String(params?.id));
     if(method==='backup.delete'){
       if(params?.confirm!==true)throw new Error('请先确认删除这份备份。');
@@ -539,6 +575,10 @@ function registerIpc() {
       if(result.canceled||!result.filePath)return {saved:false};
       copyFileSync(source,result.filePath);return {saved:true,path:result.filePath};
     }
+    if (method === 'asset.relief') {
+      const helper=app.isPackaged?path.join(process.resourcesPath,'portrait-engine'):path.join(root,'scripts/portrait-engine');
+      return portraitRelief(dataDirectory,helper,bundledNode,params?.file);
+    }
     if (method === 'asset.import') {
       // Portraits and avatars the user picks are copied into AIROOM's own asset store; the original stays put.
       const result = await dialog.showOpenDialog(window!, { title: '选择图片', properties: ['openFile'], filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] }] });
@@ -589,9 +629,14 @@ function notifyRoomVisibility(){
 function createWindow() {
   const iconPath=path.join(dist,'airoom.ico'),icon=nativeImage.createFromPath(path.join(dist,'airoom.png'));
   if (icon.isEmpty()) throw new Error('AIROOM 窗口图标缺失，请使用完整程序包。');
-  window = new BrowserWindow({ width: 1480, height: 970, minWidth: 1000, minHeight: 700, title: process.platform==='darwin'?'AIROOM · Mac Beta':'AIROOM', icon, backgroundColor: nativeTheme.shouldUseDarkColors ? '#1a1613' : '#f6f0e7', show: false, webPreferences: { preload: path.join(dist, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
+  window = new BrowserWindow({
+    ...(process.platform==='darwin' ? {titleBarStyle:'hidden' as const,trafficLightPosition:{x:16,y:14}} : {}),
+    width: 1480, height: 970, minWidth: 1000, minHeight: 700, title: process.platform==='darwin'?'AIROOM R1':'AIROOM', icon, backgroundColor: '#151417', show: false, webPreferences: { webviewTag:true, preload: path.join(dist, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
   if(process.platform==='win32')window.setAppDetails({appId:'local.airoom.desktop',appIconPath:iconPath,appIconIndex:0,relaunchCommand:app.isPackaged?`"${process.execPath}"`:`"${process.execPath}" "${root}"`,relaunchDisplayName:'AIROOM'});
   window.setMenuBarVisibility(false);
+  isolatePreview(window.webContents);
+  window.webContents.on('did-start-navigation',(_e,_url,inPlace,main)=>{if(main&&!inPlace)localTools.dispose();});
+  window.webContents.on('destroyed',()=>localTools.dispose());
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', event => event.preventDefault());
   void window.loadFile(path.join(dist, 'renderer', 'index.html')).catch(startupFailed);
@@ -609,12 +654,12 @@ function createTray() {
 function createMacMenu(){
   if(process.platform!=='darwin')return;
   Menu.setApplicationMenu(Menu.buildFromTemplate([
-    {label:'AIROOM Mac Beta',submenu:[{role:'about'},{type:'separator'},{label:'打开工作台',click:()=>showMainWindow('app-menu')},{type:'separator'},{role:'services'},{type:'separator'},{role:'hide'},{role:'hideOthers'},{role:'unhide'},{type:'separator'},{role:'quit'}]},
+    {label:'AIROOM R1',submenu:[{role:'about'},{type:'separator'},{label:'打开工作台',click:()=>showMainWindow('app-menu')},{type:'separator'},{role:'services'},{type:'separator'},{role:'hide'},{role:'hideOthers'},{role:'unhide'},{type:'separator'},{role:'quit'}]},
     {label:'编辑',submenu:[{role:'undo'},{role:'redo'},{type:'separator'},{role:'cut'},{role:'copy'},{role:'paste'},{role:'selectAll'}]},
     {label:'显示',submenu:[{role:'resetZoom'},{role:'zoomIn'},{role:'zoomOut'},{type:'separator'},{role:'togglefullscreen'}]},
     {label:'窗口',submenu:[{role:'minimize'},{role:'zoom'},{label:'打开工作台',click:()=>showMainWindow('window-menu')}]},
   ]));
-  app.setAboutPanelOptions({applicationName:'AIROOM Mac Beta',applicationVersion:app.getVersion(),credits:'macOS Apple 芯片测试版；资料独立保存在 ~/.airoom-mac-beta。'});
+  app.setAboutPanelOptions({applicationName:'AIROOM R1',applicationVersion:app.getVersion(),credits:'Revolution One · 预览版。资料保存在 ~/.airoom-r1。'});
 }
 // Uploaded portraits and avatars are served read-only from the asset store, by name only.
 protocol.registerSchemesAsPrivileged([{ scheme: 'airoom-asset', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
@@ -632,7 +677,7 @@ function serveAssets() {
   });
 }
 // Windows shows desktop notifications under this identity (same as the packaged appId).
-app.setAppUserModelId('local.airoom.desktop');
+app.setAppUserModelId('local.airoom.desktop.r1');
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => showMainWindow('second-instance'));
@@ -641,6 +686,7 @@ else {
   app.on('before-quit', event => {
     if(restoring){event.preventDefault();quitAfterRestore=true;return;}
     if (quitting) return; event.preventDefault(); quitting = true;
+    localTools.dispose();
     void (async () => { await emergencyStop(); if (ready) try { await request('internal.close', {}, 5000); } catch { stopBackend(); }stopPosixGroups(); tray?.destroy(); app.exit(0); })();
   });
 }

@@ -1,4 +1,3 @@
-import { ConfigurationHint, useProviderConfiguration } from './provider-configuration';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CornerDownLeft, Search } from 'lucide-react';
 import { PROVIDER_NAMES } from '../shared/defaults';
@@ -114,44 +113,3 @@ export function useMemberNotifications(snapshot: Snapshot, firstInput: (id: stri
 }
 
 export const isBusy = (snapshot: Snapshot, sessionId: string) => snapshot.runs.some(run => run.sessionId === sessionId && (isActiveRun(run) || run.status === 'queued'));
-
-/* ───────── Per-session model picker ───────── */
-const EFFORT_NAMES: Record<string, string> = { on: '开启', none: '关闭', off: '关闭', minimal: '极低', low: '低', medium: '中', high: '高', xhigh: '很高', max: '最高', ultra: '超高' };
-export function ModelPopover({ anchor, session, info, defaults, onSave, onSettings, onClose, invoke }: {
-  invoke?: import('./ui').Invoke; anchor: DOMRect; session: Session; info?: import('../shared/types').ProviderInfo; defaults: { model?: string; effort?: string };
-  onSave: (change: { model: string | null; effort: string | null }) => void; onSettings: () => void; onClose: () => void;
-}) {
-  const node = useRef<HTMLDivElement>(null);
-  const [model, setModel] = useState(session.model ?? '');
-  const [effort, setEffort] = useState(session.effort ?? '');
-  useEffect(() => {
-    const close = (event: Event) => { if (event instanceof KeyboardEvent ? event.key === 'Escape' : !node.current?.contains(event.target as Node)) onClose(); };
-    const timer = window.setTimeout(() => { document.addEventListener('mousedown', close); document.addEventListener('keydown', close); }, 0);
-    return () => { window.clearTimeout(timer); document.removeEventListener('mousedown', close); document.removeEventListener('keydown', close); };
-  }, [onClose]);
-  const configuration = useProviderConfiguration(session.provider, info, model || defaults.model, invoke);
-  const { options, efforts } = configuration;
-  const defaultModel = defaults.model || options.find(option => option.isDefault)?.label || info?.model || '成员默认';
-  return <div className="model-popover" ref={node} role="dialog" aria-label="这个会话的模型" style={{ left: anchor.left, bottom: window.innerHeight - anchor.top + 8 }}>
-    <strong>这个会话用哪个模型</strong>
-    <label className="field compact">模型
-      {options.length ? <select disabled={!configuration.modelConfigurable} value={model} onChange={event => setModel(event.target.value)}>
-        <option value="">跟随成员默认（{defaultModel}）</option>
-        {options.map(option => <option key={option.id} value={option.id}>{option.label}{option.isDefault ? ' · 默认' : ''}</option>)}
-        {model && !options.some(option => option.id === model) && <option value={model}>{model}</option>}
-      </select> : <input disabled={!configuration.modelConfigurable} value={model} onChange={event => setModel(event.target.value)} placeholder={`留空跟随成员默认（${defaultModel}）`} spellCheck={false} />}
-    </label>
-    <label className="field compact">思考程度
-      <select disabled={configuration.checking} value={effort} onChange={event => setEffort(event.target.value)}>
-        <option value="">跟随成员默认{defaults.effort ? `（${EFFORT_NAMES[defaults.effort] ?? defaults.effort}）` : ''}</option>
-        {[...efforts, ...(effort && !efforts.includes(effort) ? [effort] : [])].map(value => <option key={value} value={value}>{EFFORT_NAMES[value] ?? value}（{value}）{!efforts.includes(value) ? '（需重新核对）' : ''}</option>)}
-      </select>
-    </label>
-    <ConfigurationHint configuration={configuration} onDefault={model ? () => { setModel(''); setEffort(''); } : undefined} />
-    <small>只影响这个会话，从下一轮开始生效。</small>
-    <div className="model-popover-actions">
-      <button type="button" className="link-button" onClick={() => { onClose(); onSettings(); }}>修改成员默认</button>
-      <button type="button" className="button small primary" onClick={() => { onSave({ model: model || null, effort: effort || null }); onClose(); }}>保存</button>
-    </div>
-  </div>;
-}

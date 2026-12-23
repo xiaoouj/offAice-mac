@@ -73,6 +73,10 @@ export async function copyProductionDependencies(appRoot, platform='win32', arch
       // npm is an internal installer, not an interactive shell. Keep code and
       // every package/license, while omitting its rendered and source help pages.
       if(name==='node_modules/npm'&&['docs','man'].includes(parts[0]))return false;
+      if(name==='node_modules/node-pty'&&platform==='darwin'){
+        if(parts[0]==='prebuilds'&&parts.length>1&&parts[1]!==platform+'-'+arch)return false;
+        if(['third_party','src','scripts'].includes(parts[0]))return false;
+      }
       if(name==='node_modules/7zip-bin'){
         const folder=platform==='darwin'?'mac':platform==='win32'?'win':'linux';
         if(['win','linux','mac'].includes(parts[0])&&parts[0]!==folder)return false;

@@ -10,7 +10,7 @@ export function apply(ctx, config) {
   const controller = new AbortController();
   ctx.on('dispose', () => controller.abort());
   const emit = value => process.stdout.write(prefix + JSON.stringify(value) + '\n');
-  const client = {version:'0.2.0-rc.2',locale:'zh-CN',timezoneOffsetSeconds:-new Date().getTimezoneOffset()*60};
+  const client = {version:config.version,locale:'zh-CN',timezoneOffsetSeconds:-new Date().getTimezoneOffset()*60};
   const balance = async () => {
     const unavailable={status:'unavailable',wallets:[],bonusWallets:[]};
     try {
@@ -61,11 +61,17 @@ export function apply(ctx, config) {
     const callbackOrigin='http://127.0.0.1:'+ctx.webServer.port;
     await ctx.deepseekAccount.startSignIn(client,callbackOrigin,'web');
     let opened=false;
-    for await (const view of ctx.deepseekAccount.watch(controller.signal)) {
+    // 0.2 yields AccountView directly. In 0.3 both snapshots and credential
+    // changes carry the current AccountView in AccountUpdate.state.
+    for await (const update of ctx.deepseekAccount.watch(controller.signal)) {
+      const view=update?.state ?? update;
+      if (!view || !['signed-out','credential-stored'].includes(view.status)) {
+        emit({type:'phase',phase:'failed',code:'protocol'});exit(2);return;
+      }
       const attempt=view.attempt;
-      if(attempt?.authorizeUrl&&!opened){
+      if(attempt?.phase==='waiting-browser'&&attempt.authorizeUrl&&!opened){
         const url=new URL(attempt.authorizeUrl);
-        if(url.origin!=='https://platform.deepseek.com'||url.pathname!=='/dsh/authorize'||url.username||url.password)throw Error('unexpected-login-destination');
+        if(url.origin!=='https://platform.deepseek.com'||url.pathname!=='/dsh/authorize'||url.username||url.password){emit({type:'phase',phase:'failed',code:'protocol'});exit(2);return;}
         opened=true;emit({type:'login-url',url:url.href});
       }
       emit({type:'phase',phase:attempt?.phase||'waiting',code:attempt?.errorCode});

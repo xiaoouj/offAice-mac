@@ -53,7 +53,7 @@ const ALLOW = /allow|accept|approve|answer|允许|批准|提交|同意/i;
 const DENY = /deny|decline|reject|cancel|拒绝|取消/i;
 function consequence(approval: Approval) {
   const category = approval.category ?? '';
-  if (/command|bash|pwsh|shell/i.test(category)) return '允许后，这条命令会以你的 Windows 用户权限运行。';
+  if (/command|bash|pwsh|shell/i.test(category)) return '允许后，工具会在本机执行这条命令。请核对命令和工作目录。';
   if (/file/i.test(category) || /Edit|Write/.test(category)) return '允许后，成员会修改工作副本中的文件；改动可以在“产出”里核对。';
   if (/web|fetch|search/i.test(category)) return '允许后，成员会访问网络获取资料。';
   return '允许后，成员会继续执行这一步。';

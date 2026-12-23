@@ -26,7 +26,7 @@ import {memberCriteria} from '../shared/project-flow-review';
 import {ReviewDetails} from './review-details';
 import { Avatar, useTeam, type TeamMember } from './members';
 import { RoomView } from './room';
-import { Markdown } from './Markdown';
+import { CodeBlock, Markdown } from './Markdown';
 import { migrateProjectMembers, projectMembers, saveProjectMembers } from './project-members';
 import { dateTime, runnable, time, type Invoke } from './ui';
 import { planChanges } from '../shared/plan-changes';
@@ -64,8 +64,10 @@ const allowed = (list: AllowedAction[] | undefined, name: string) => action(list
 export function ProjectRoom({ snapshot, project, invoke, onOpenSession,onRoundtable,reports=[],onOpenReport }: { snapshot: Snapshot; project: Project; invoke: Invoke; onOpenSession: (sessionId: string) => void;onRoundtable?:(source:Omit<RoundtableSource,'projectId'>|{topicId:string})=>void;reports?:ReportEntry[];onOpenReport?:(memberId:string)=>void }) {
   const team = useTeam();
   const [logTarget,setLogTarget]=useState<LogTarget|null>(null);
-  const [boardOpen,setBoardOpen]=useState(()=>{try{return localStorage.getItem('airoom.projectBoard')!=='closed';}catch{return true;}});
-  const toggleBoard=(open:boolean)=>{setBoardOpen(open);try{localStorage.setItem('airoom.projectBoard',open?'open':'closed');}catch{}};
+  const [reviewHelp,showReview]=useState(false),[showReports,setReportsOpen]=useState(false);
+  const [discussionBoard,setDiscussionBoard]=useState(false);
+  const [workBoard,setBoardOpen]=useState(()=>{try{return localStorage.getItem('airoom.projectBoard')!=='closed';}catch{return true;}});
+  const toggleBoard=(open:boolean)=>{if(fresh){setDiscussionBoard(open);return;}setBoardOpen(open);try{localStorage.setItem('airoom.projectBoard',open?'open':'closed');}catch{}};
   const [recordOpen,setRecordOpen]=useState(false),[includePreviousRecord,setIncludePreviousRecord]=useState(true),[addition,setAddition]=useState<{memberId:string;goal:string;task?:Task;proposal?:TaskAddition}|null>(null);
   const [boardView,setBoardView]=useState<'work'|'progress'>('work');
   useEffect(()=>setBoardView('work'),[project.id]);
@@ -75,7 +77,7 @@ export function ProjectRoom({ snapshot, project, invoke, onOpenSession,onRoundta
   const roomId = `project:${project.id}` as RoomId;
   const [data, setData] = useState<ProjectFlowSnapshot | null>(null), [error, setError] = useState('');
   const [busy, setBusy] = useState(false), [starting, setStarting] = useState(false), [picking, setPicking] = useState(false);
-  const [newReviewLevel,setNewReviewLevel]=useState<ReviewLevel>('medium'), [dockOpen, setDockOpen] = useState(true);
+  const [newReviewLevel,setNewReviewLevel]=useState<ReviewLevel>('medium'), [dockOpen, setDockOpen] = useState(false);
   const nextStepBody=useRef<HTMLDivElement>(null);
   function revealStep(target:string){setDockOpen(true);window.requestAnimationFrame(()=>{const node=nextStepBody.current?.querySelector<HTMLElement>(target);if(node){node.scrollIntoView({block:'nearest'});node.tabIndex=-1;node.focus({preventScroll:true});
     // The card may already be in view: a short highlight shows where the step is.
@@ -103,6 +105,8 @@ export function ProjectRoom({ snapshot, project, invoke, onOpenSession,onRoundta
   const flow = data?.flow ?? null, plan = data?.plan ?? null;
   const live = Boolean(flow && !['completed', 'cancelled'].includes(flow.status));
   const fresh = !flow || !live && starting;
+  const boardOpen=fresh?discussionBoard:workBoard;
+  useEffect(()=>{setDiscussionBoard(false);showReview(false);setReportsOpen(false);},[project.id]);
   // A team that already works on this project is its roster until the owner picks people.
   useEffect(() => { if (!roster.length && flow?.memberIds.length) setRoster(flow.memberIds); }, [flow?.id]);
   const changeRoster = (ids: string[]) => { setRoster(ids); void saveProjectMembers(invoke, project.id, ids).catch(() => setRoster(projectMembers(project))); };
@@ -182,14 +186,14 @@ export function ProjectRoom({ snapshot, project, invoke, onOpenSession,onRoundta
     }
   }
   const waitingKey = waiting.join('|');
-  useEffect(() => { if (waitingKey) setDockOpen(true); }, [waitingKey]);
+  useEffect(() => { if (waitingKey||!fresh) setDockOpen(true);else if(!picking)setDockOpen(false); }, [waitingKey,fresh,picking,project.id]);
   const nextStep=live&&blocked.length?{label:'核对中断结果',run:()=>revealStep('[data-flow-next="blocked"]')}
     :live&&plan?.status==='awaiting_confirmation'?{label:'查看并确认方案',run:()=>revealStep('[data-flow-next="plan"]')}
     :live&&openDecisions.length?{label:'处理当前决定',run:()=>revealStep('[data-flow-next="decision"]')}
     :live&&rounds.some(actionable)?{label:'查看成品并验收',run:()=>revealStep('[data-flow-next="acceptance"]')}
     :live&&flow!.dispatchMode!=='running'&&allowed(data!.allowedActions,'projectFlow.resume')?{label:'继续这段工作',run:()=>void mutate('projectFlow.resume',{flowId:flow!.id,expectedRevision:flow!.revision},'已继续派发。')}:undefined;
-  const dock = !data || !waiting.length && !standing.length ? null : <FlowDock open={dockOpen} onToggle={setDockOpen} waiting={waiting} standing={standing}
-    bodyRef={nextStepBody} action={fresh && !picking ? <button type="button" className="button small primary" disabled={busy || people.filter(ready).length < 2} title={people.filter(ready).length < 2 ? '至少需要两位已准备好的成员参加' : ''} onClick={() => { setPicking(true); setDockOpen(true); }}><Hand size={13} />选负责人，起草方案</button> : nextStep?<span className="flow-next-step" role="group" aria-label="项目下一步"><small>下一步</small><button type="button" className="button small primary" disabled={busy} onClick={nextStep.run}>{nextStep.label}</button></span>:undefined}>{items}</FlowDock>;
+  const dock = fresh&&!picking?<div className="project-draft-action"><span>确认方案后才会执行</span><button type="button" className="button small primary" disabled={busy||people.filter(ready).length<2} title={people.filter(ready).length<2?"至少需要两位已连接成员":undefined} onClick={()=>{setPicking(true);setDockOpen(true);}}><Hand size={14}/>选负责人，起草方案</button></div>:!data || !waiting.length && !standing.length ? null : <FlowDock open={dockOpen} onToggle={setDockOpen} waiting={waiting} standing={standing}
+    bodyRef={nextStepBody} action={nextStep?<span className="flow-next-step" role="group" aria-label="项目下一步"><small>下一步</small><button type="button" className="button small primary" disabled={busy} onClick={nextStep.run}>{nextStep.label}</button></span>:undefined}>{items}</FlowDock>;
 
   /** Flow messages in the chat: what was posted and where it stands now; acting on it happens in the dock. */
   const renderFlow = (message: RoomMessage) => {
@@ -203,7 +207,7 @@ export function ProjectRoom({ snapshot, project, invoke, onOpenSession,onRoundta
     return <FlowMessage title={title} status={status} pending={pending} text={message.text} onOpen={() => setDockOpen(true)}>{(message.flowPlan||message.flowReport)&&onRoundtable&&<button className="link-button" onClick={()=>onRoundtable(message.flowPlan?{planId:message.flowPlan.planId}:{integrationId:message.flowReport!.integrationId})}>送去圆桌评审</button>}{message.flowReport&&!pending&&<><button className="link-button" onClick={()=>void invoke<{title:string;markdown:string}>('projectFlow.round.report.export',{projectId:project.id,roundId:message.flowReport!.roundId}).then(r=>invoke('file.save',{name:r.title+'.md',content:r.markdown})).catch(e=>setError((e as Error).message))}>导出本轮汇报</button><RoundResults key={message.flowReport.integrationId} projectId={project.id} roundId={message.flowReport.roundId} integrationId={message.flowReport.integrationId} invoke={invoke}/></>}</FlowMessage>;
   };
 
-  return <main className="project-room" aria-label={`${project.name} 的项目会议室`}>
+  return <main className="project-room" data-discussing={fresh} aria-label={`${project.name} 的项目会议室`}>
     <header className="project-room-head">
       <span className="project-room-icon"><FolderOpen size={19} /></span>
       <div className="project-room-title"><h1>{project.name}<small>项目会议室</small></h1>{flow&&live&&data?.overview.stage?<p className="project-stage" aria-label="当前阶段" title={`项目原目录：${project.directory}
@@ -213,8 +217,6 @@ export function ProjectRoom({ snapshot, project, invoke, onOpenSession,onRoundta
       {flow && live && <div className="project-room-numbers" aria-label="本段工作进度">
         <span><strong>{data!.overview.working}</strong>在做</span><span><strong>{data!.overview.remaining}</strong>待完成</span>
         <span className={data!.overview.needsUser ? 'needs-user' : ''}><strong>{data!.overview.needsUser}</strong>待你决定</span></div>}
-      {data&&(fresh||live)&&<label className="project-review-level">复核程度<select aria-label="项目复核程度" aria-describedby={fresh?"project-review-help":undefined} disabled={busy} value={fresh?newReviewLevel:reviewLevel(flow!)} title={`${REVIEW_LEVEL_HINTS[fresh?newReviewLevel:reviewLevel(flow!)]}
-调整只影响尚未开始的复核，已完成和在途的复核记录保留。`} onChange={event=>{const level=event.target.value as ReviewLevel;if(fresh)setNewReviewLevel(level);else void mutate('projectFlow.review.configure',{flowId:flow!.id,expectedRevision:flow!.revision,reviewLevel:level},'复核程度已调整，已完成的记录保留。');}}>{(['high','medium','low'] as const).map(level=><option key={level} value={level}>{REVIEW_LEVEL_LABELS[level]}</option>)}</select></label>}
       {flow && live && <div className="project-room-controls">
         {flow.dispatchMode === 'running' && !canRetry
           ? <button type="button" className="button small secondary" disabled={busy || !allowed(data!.allowedActions, 'projectFlow.pause')} title="已在做的任务会做完并保存；之后不派新任务" onClick={() => void mutate('projectFlow.pause', { flowId: flow.id, expectedRevision: flow.revision, mode: 'dispatch' }, '已暂停派发新任务；在做的任务会做完。')}><Pause size={13} />暂停</button>
@@ -222,13 +224,20 @@ export function ProjectRoom({ snapshot, project, invoke, onOpenSession,onRoundta
         <button type="button" className="icon-button danger" aria-label="取消流程" title="取消流程（记录和成果保留）" disabled={busy} onClick={() => { if (window.confirm('取消这个项目流程？已有成果和记录会保留，在做的任务会停下。')) void mutate('projectFlow.cancel', { flowId: flow.id, expectedRevision: flow.revision }, '项目流程已取消，记录保留。'); }}><Square size={14} /></button>
       </div>}
     </header>
-    {data&&fresh&&<p className="project-review-help" id="project-review-help" aria-label="复核方式说明">{REVIEW_LEVEL_HINTS[fresh?newReviewLevel:reviewLevel(flow!)]} 补正、重试和额外检查另计调用。简单整理可直接在成员工位完成；比较方案可使用圆桌。</p>}
     <ActiveRunProgress snapshot={snapshot} invoke={invoke} sessionIds={snapshot.sessions.filter(session=>session.projectId===project.id&&Boolean(session.flowId)).map(session=>session.id)} label="项目阶段"/>
     <div className="project-room-subbar">
     <ol className="flow-steps" aria-label="流程进度">{STEPS.map((label, index) => <li key={label} className={index < step ? 'done' : index === step ? 'current' : ''} aria-current={index === step ? 'step' : undefined}>{index < step ? <Check size={11} /> : <span>{index + 1}</span>}{label}</li>)}
       {flow?.status === 'cancelled' && !starting && <li className="cancelled">已取消</li>}{live && flow!.dispatchMode !== 'running' && <li className="paused">已暂停派发</li>}</ol>
-    {onOpenReport && <ReportSwitcher entries={reports} onOpen={onOpenReport} />}
-    </div>
+    <div className="project-options">
+    {data&&(fresh||live)&&<button className="button small quiet" aria-expanded={reviewHelp} onClick={()=>showReview(!reviewHelp)}>{REVIEW_LEVEL_LABELS[fresh?newReviewLevel:reviewLevel(flow!)].split('：')[0]} <ChevronDown size={13}/></button>}
+    {onOpenReport&&<button className="button small quiet" aria-expanded={showReports} onClick={()=>setReportsOpen(!showReports)}>成员汇报{reports.some(r=>r.unread)?' •':''} <ChevronDown size={13}/></button>}
+    {!boardOpen&&<button className="button small secondary" aria-label="展开看板" onClick={()=>toggleBoard(true)}><PanelRightOpen size={14}/>看板{data?.overview.needsUser?' · '+data.overview.needsUser:''}</button>}
+    </div></div>
+    {reviewHelp&&data&&(fresh||live)&&<div className="project-review-row">
+      {data&&(fresh||live)&&<label className="project-review-level">复核程度<select aria-label="项目复核程度" aria-describedby={fresh?"project-review-help":undefined} disabled={busy} value={fresh?newReviewLevel:reviewLevel(flow!)} title={`${REVIEW_LEVEL_HINTS[fresh?newReviewLevel:reviewLevel(flow!)]}
+调整只影响尚未开始的复核，已完成和在途的复核记录保留。`} onChange={event=>{const level=event.target.value as ReviewLevel;if(fresh)setNewReviewLevel(level);else void mutate('projectFlow.review.configure',{flowId:flow!.id,expectedRevision:flow!.revision,reviewLevel:level},'复核程度已调整，已完成的记录保留。');}}>{(['high','medium','low'] as const).map(level=><option key={level} value={level}>{REVIEW_LEVEL_LABELS[level]}</option>)}</select></label>}
+      <span id="project-review-help">{REVIEW_LEVEL_HINTS[fresh?newReviewLevel:reviewLevel(flow!)]} 补正、重试和额外检查另计调用。</span></div>}
+    {showReports&&onOpenReport&&<ReportSwitcher entries={reports} onOpen={onOpenReport}/>}
     {error && <p className="inline-notice error" role="alert">{error}<button type="button" className="icon-button" aria-label="关闭提示" title="关闭提示" onClick={() => setError('')}><X size={12} /></button></p>}
     {data?.taskAdditions?.map(proposal=><p key={proposal.id} className="inline-notice" role="status"><button className="button small secondary" aria-label={'查看待确认追加：'+proposal.title} onClick={()=>setAddition({memberId:proposal.memberId,goal:proposal.goal,proposal})}>{proposal.status==='preparing'?'查看正在准备的追加任务':proposal.status==='blocked'?'查看未完成的追加任务':'查看待确认追加任务'}：{proposal.title}</button></p>)}
     {snapshot.workLogFailures?.filter(r=>r.projectId===project.id).map(r=><p key={r.roundId} className="task-meta bad" role="status">成果已经验收，工作日志保存失败。<button className="link-button" onClick={()=>setLogTarget({kind:'round',id:r.roundId})}>查看日志并重试</button></p>)}
@@ -236,8 +245,8 @@ export function ProjectRoom({ snapshot, project, invoke, onOpenSession,onRoundta
       <RoomView snapshot={snapshot} invoke={invoke} roomId={roomId} onOpenSession={(_, sessionId) => setLogTarget({kind:'session',id:sessionId})}
         project={{ roster, onRoster: changeRoster, renderFlow, dock, onTaskRequest:async(memberId,goal,mode)=>{if(!flow||flow.status!=='active'){setError('先确认方案后再安排或补充任务。');return false;}const task=mode==='supplement'?(tasks.find(t=>t.memberId===memberId&&['running','correcting'].includes(t.status))??tasks.find(t=>t.memberId===memberId&&['pending','ready','queued','awaiting_review'].includes(t.status))):undefined;if(mode==='supplement'&&!task){setError('该成员暂无可补充任务，请安排新任务。');return false;}setAddition({memberId,goal,...(task?{task}:{})});return true;}, onConfigureMember:memberId=>{setConfig({memberId,value:project.memberConfigs?.[memberId]??{},revision:project.memberConfigRevision??0});setConfigError('');},
           flowNextStep: Boolean(dock && ((fresh && !picking) || nextStep)),
-          empty: <div className="room-empty project-room-empty"><div className="room-empty-team">{people.map(member => <Avatar key={member.id} member={member} size={48} />)}</div><h2>这次想一起做什么？</h2><p>先在这里说说目标、范围和要求，大家会一起讨论。讨论清楚后，在输入框上方选负责人起草方案。</p></div> }} />
-      {!boardOpen?<aside className="project-side-rail" aria-label="看板已收起"><button type="button" className="icon-button" aria-label="展开看板" title="展开看板" onClick={()=>toggleBoard(true)}><PanelRightOpen size={16}/></button><button type="button" className="project-side-rail-label" onClick={()=>toggleBoard(true)}>看板</button>{data.overview.needsUser>0&&<span className="project-side-rail-count" title={`${data.overview.needsUser} 项待你决定`}>{data.overview.needsUser}</span>}</aside>:
+          empty: <div className="room-empty project-room-empty"><h2>这次想一起做什么？</h2><p>说说目标和验收要求，或用 @ 请一位成员先回答。</p></div> }} />
+      {boardOpen&&
       <div className="project-side">
         <div className="project-side-bar">
           <div className="segmented" role="tablist" aria-label="项目看板视图">{([['work','本段工作'],['progress','项目进度']] as const).map(([id,text])=><button key={id} type="button" role="tab" aria-selected={boardView===id} className={boardView===id?'selected':''} onClick={()=>setBoardView(id)}>{text}</button>)}</div>
@@ -405,7 +414,7 @@ function RoundCard({ round, lead, data, invoke, busy, onDecide, onRecover,onChec
       {checks.flatMap(check=>commandExitCodeNotes(check.evidence??[]).map(note=><p className="task-meta" key={check.id+note}>{note}</p>))}
       {integration&&[...integration.advisoryFindings??[],...integration.findings,...integration.peerReview?.findings??[]].some(finding=>finding.disposition==='advice'||finding.severity==='optional')&&<div className="round-suggestions"><h4>通过后的改进建议</h4><ul>{[...integration.advisoryFindings??[],...integration.findings,...integration.peerReview?.findings??[]].filter(finding=>finding.disposition==='advice'||finding.severity==='optional').map((finding,index)=><li key={finding.id+'-'+index}>{finding.severity==='should-fix'?'应该改':'可选'} · {finding.location}：{finding.request}</li>)}</ul></div>}
       {checks.map(check=><div className="requested-check" key={check.id}><h4><MemberName id={check.memberId}/> · 按你的要求检查：{check.outcome==='pass'?'通过':check.outcome==='changes_requested'?'有问题需要修改':'无法下结论'}</h4><small>检查只提供结果，由你决定通过或驳回。</small><ul>{check.criteriaResults?.map((c,index)=><li key={index}>{c.verified?'已核实':'未核实'} · {c.criterion}：{c.evidence}</li>)}{check.findings?.map(f=><li key={f.id}>{f.location}：{f.request}</li>)}</ul><ReviewDetails projectId={round.projectId} invoke={invoke} artifactId={check.version.artifactId} assessments={check.assessments} strengths={check.strengths} sources={check.evidence}/></div>)}{awaiting&&integration&&<div className="round-actions"><select aria-label={`第 ${round.index+1} 轮检查成员`} value={checker} disabled={busy} onChange={e=>setChecker(e.target.value)}>{data.flow?.memberIds.map(id=><option key={id} value={id}>{team.get(id)?.name??id}</option>)}</select><button type="button" className="button small secondary" disabled={busy||!allowed(round.allowedActions,'projectFlow.round.requestCheck')} onClick={()=>void onCheck(round,integration,checker)}>请人复核</button></div>}{integration?.version && <div className="round-files"><button type="button" className="link-button" onClick={() => void showDiff()}><FileDiff size={13} />{diff ? '收起改动' : '查看这一轮的改动'}</button>
-        {diff && <div className="round-diff"><ul>{diff.changes.map(change => <li key={change.path} className={`change-${change.kind}`}>{change.kind === 'added' ? '新增' : change.kind === 'deleted' ? '删除' : '修改'} {change.path}</li>)}</ul>{diff.text && <pre>{diff.text.slice(0, 40000)}</pre>}</div>}</div>}
+        {diff && <div className="round-diff"><ul>{diff.changes.map(change => <li key={change.path} className={`change-${change.kind}`}>{change.kind === 'added' ? '新增' : change.kind === 'deleted' ? '删除' : '修改'} {change.path}</li>)}</ul>{diff.text && <CodeBlock lang="diff" text={diff.text.slice(0, 40000)} />}</div>}</div>}
       {acceptance?.status === 'applying' && <p className="round-apply"><LoaderCircle size={13} className="spin" />正在把成品写入项目文件夹…</p>}
       {acceptance?.status === 'conflict' && <div className="round-conflicts"><AlertTriangle size={14} />写入前发现项目里这些文件已经被改过，没有写入任何文件：<ul>{acceptance.conflictPaths.map(path => <li key={path}>{path}</li>)}</ul>处理好这些文件后可以重新通过。</div>}
       {acceptance?.status === 'recovery_required' && <div className="round-conflicts bad" role="alert"><AlertTriangle size={14} />验收处理中断，请核对后继续。<div className="round-actions"><button type="button" className="button small secondary" disabled={busy} onClick={() => void onRecover(acceptance.id, acceptance.revision, 'reconcile')}>核对已写入的文件</button><button type="button" className="button small secondary" disabled={busy} onClick={() => void onRecover(acceptance.id, acceptance.revision, 'continue')}>继续写入剩下的</button></div></div>}

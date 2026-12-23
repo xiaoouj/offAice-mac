@@ -1,10 +1,12 @@
+import {RemoveConnection} from './remove-connection';
 import { ModelPicker } from './model-picker';
+import { ApiConnectionCard } from './api-connections';
 import { connectionLabel } from '../shared/executor-connection';
 import { executorPermissions } from '../shared/permissions';
 import { CatalogLogin, CatalogVersionPanel } from './executor-catalog';
 import { CompatibilityDetails } from './compatibility';
 import { useState } from 'react';
-import { FolderOpen, Info, KeyRound, LoaderCircle, Pencil, Plug, RefreshCw, Save, Trash2 } from 'lucide-react';
+import { FolderOpen, Info, KeyRound, LoaderCircle, Pencil, Plug, RefreshCw, Save } from 'lucide-react';
 import { SECRET_PLACEHOLDER, joinArgs } from '../shared/defaults';
 import type { AcpExecutor, MemberPermissions, ProviderInfo, Settings, Snapshot } from '../shared/types';
 import { Avatar, useTeam } from './members';
@@ -34,18 +36,18 @@ const COMMANDS: { id: MemberPermissions['commands']; label: string }[] = [{ id: 
 
 /** A connected program in settings: checked, signed in and configured like the built-in executors. */
 export function AcpConnection({ executor, info, snapshot, invoke, notify, settings, setSettings }: { settings: Settings; setSettings: (update: (previous: Settings) => Settings) => void; executor: AcpExecutor; info?: ProviderInfo; snapshot: Snapshot; invoke: Invoke; notify: Notify }) {
+  if(executor.api)return <ApiConnectionCard executor={executor} info={info} snapshot={snapshot} invoke={invoke} notify={notify} setSettings={setSettings}/>;
   const team = useTeam();
   const users = team.members.filter(member => member.executor === executor.id);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<AcpDraft>(() => acpDraftOf(executor));
   const [permissions, setPermissions] = useState<MemberPermissions>(() => executorPermissions(settings, executor.id, executor));
-  const [busy, setBusy] = useState<'save' | 'check' | 'login' | 'delete' | null>(null);
+  const [busy, setBusy] = useState<'save' | 'check' | 'login' | null>(null);
   const ready = runnable(info);
   async function act(kind: NonNullable<typeof busy>, action: () => Promise<unknown>) { setBusy(kind); try { await action(); } catch {} finally { setBusy(null); } }
   const save = () => act('save', async () => { await invoke('executor.save', { executor: { id: executor.id, ...draft, permissions, model: Object.hasOwn(settings.models, executor.id) ? settings.models[executor.id] : executor.model } }, `${draft.name || executor.name} 的连接已保存，正在重新检测。`); setSettings(previous => ({ ...previous, permissions: { ...previous.permissions, [executor.id]: permissions } })); setEditing(false); });
   const check = () => act('check', () => invoke('provider.probe', { provider: executor.id }));
   const login = () => act('login', async () => { notify(`已请 ${executor.name} 发起登录；如果打开了浏览器，请在那里完成。`); const result = await invoke<{ detail: string }>('executor.authenticate', { id: executor.id }); notify(result.detail); });
-  const remove = () => { if (window.confirm(`删除外接程序「${executor.name}」的连接？已有会话的记录会保留，但不能再继续。`)) void act('delete', () => invoke('executor.delete', { id: executor.id }, '外接程序已删除。')); };
   return <section className="provider-settings acp-connection" aria-label={`${executor.name} 的连接`}>
     <div className="provider-settings-heading">
       {users[0] ? <Avatar member={users[0]} size={42} mood={ready ? 'resting' : info ? 'offline' : 'away'} /> : <span className="acp-icon"><Plug size={20} /></span>}
@@ -67,13 +69,14 @@ export function AcpConnection({ executor, info, snapshot, invoke, notify, settin
       <div className="field">文件范围<div className="segmented" role="radiogroup" aria-label={`${executor.name} 文件范围`}>{([['workspace', '仅限工作区'], ['any', '不限制']] as const).map(([value, label]) => <button type="button" role="radio" aria-checked={permissions.fileScope === value} key={value} onClick={() => setPermissions(previous => ({ ...previous, fileScope: value }))}>{label}</button>)}</div></div>
       <div className="field">联网<div className="segmented" role="radiogroup" aria-label={`${executor.name} 联网`}>{([[true, '允许'], [false, '拒绝联网请求']] as const).map(([value, label]) => <button type="button" role="radio" aria-checked={permissions.network === value} key={label} className={permissions.network === value ? 'selected' : ''} onClick={() => setPermissions(previous => ({ ...previous, network: value }))}>{label}</button>)}</div></div>
       <div className="acp-editor-actions">
-        <button type="button" className="button small quiet danger" disabled={Boolean(busy) || users.length > 0} title={users.length ? '先删除使用这个程序的成员，或让他们改用其他程序' : undefined} onClick={remove}><Trash2 size={12} />删除连接</button>
         <span className="spacer" />
         <button type="button" className="button small quiet" onClick={() => { setDraft(acpDraftOf(executor)); setPermissions(executorPermissions(settings, executor.id, executor)); setEditing(false); }}>取消</button>
         <button type="button" className="button small primary" disabled={Boolean(busy) || !draft.name.trim() || !draft.command.trim() || !snapshot.backendReady} onClick={() => void save()}>{busy === 'save' ? <LoaderCircle size={12} className="spin" /> : <Save size={12} />}保存连接</button>
       </div>
     </div>}
     <ModelPicker provider={executor.id} info={info} settings={settings} setSettings={setSettings} invoke={invoke} />
-    <div className="provider-check-time">上次确认：{dateTime(info?.checkedAt)}{info?.stale ? ' · 等待重新检测' : ''}</div>
+    <div className="connection-footer"><span>上次确认 · {dateTime(info?.checkedAt)}{info?.stale ? ' · 等待重新检测' : ''}</span>
+      <RemoveConnection id={executor.id} snapshot={snapshot} invoke={invoke} setSettings={setSettings} disabled={!!busy}/>
+    </div>
   </section>;
 }

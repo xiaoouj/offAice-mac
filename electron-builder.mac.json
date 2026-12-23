@@ -1,6 +1,6 @@
 {
-  "appId": "local.airoom.desktop.macbeta",
-  "productName": "AIROOM Mac Beta",
+  "appId": "local.airoom.desktop.r1",
+  "productName": "AIROOM R1",
   "directories": {
     "output": "release-mac"
   },
@@ -36,7 +36,7 @@
         ]
       }
     ],
-    "artifactName": "AIROOM-${version}-macOS-${arch}.${ext}",
+    "artifactName": "AIROOM-R1-${version}-macOS-${arch}.${ext}",
     "category": "public.app-category.productivity",
     "icon": "build/airoom-source.png",
     "identity": "-",
@@ -47,7 +47,7 @@
       "Contents/Resources/node-runtime/bin/node"
     ],
     "extendInfo": {
-      "CFBundleDisplayName": "AIROOM Mac Beta"
+      "CFBundleDisplayName": "AIROOM R1"
     },
     "signIgnore": [
       "node_modules/7zip-bin/mac/arm64/7za"
@@ -55,6 +55,6 @@
   },
   "dmg": {
     "sign": false,
-    "title": "AIROOM Mac Beta"
+    "title": "AIROOM R1"
   }
 }

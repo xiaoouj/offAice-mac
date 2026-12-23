@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ProviderId, ProviderInfo } from '../shared/types';
 import type { Invoke } from './ui';
+import { modelChoices } from '../shared/executor-config';
 
 /** A configuration read is local to this editor. It never changes the saved defaults. */
 export function useProviderConfiguration(provider: ProviderId, info: ProviderInfo | undefined, model: string | undefined, invoke?: Invoke) {
@@ -20,12 +21,12 @@ export function useProviderConfiguration(provider: ProviderId, info: ProviderInf
   useEffect(() => { ticket.current++; setState(info); setChecking(false); setError(''); }, [provider, info?.checkedAt]);
   useEffect(() => {
     const initial = latest.current; setState(initial); setError('');
-    const options = initial?.modelOptions ?? [];
+    const options = modelChoices(provider, initial?.modelOptions);
     const selected = options.find(option => (option.id === model || option.aliases?.includes(model ?? ''))) ?? (!model ? options.find(option => option.isDefault) : undefined);
     if (model && initial?.available && initial.configuration?.model !== false && (!selected || selected.effortSource === 'unreported')) void refresh(model);
     return () => { ticket.current++; };
   }, [provider, model, refresh, info?.checkedAt]);
-  const options = state?.modelOptions ?? [];
+  const options = modelChoices(provider, state?.modelOptions);
   const active = options.find(option => (option.id === model || option.aliases?.includes(model ?? ''))) ?? (!model ? options.find(option => option.isDefault) ?? options[0] : undefined);
   const efforts = Array.isArray(active?.efforts) ? active.efforts : [];
   const hint = checking ? '正在读取这个模型的配置…' : error || state?.configuration?.detail || (efforts.length ? '选项来自执行端；修改从下一轮开始生效。' : state?.configuration?.effort === 'unsupported' || active?.effortSource === 'unsupported' ? '当前接口不支持调整，跟随官方默认。' : '执行端尚未报告这个模型的思考选项，当前跟随官方默认。');

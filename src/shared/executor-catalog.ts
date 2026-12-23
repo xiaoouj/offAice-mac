@@ -219,16 +219,16 @@ export const ALL_EXECUTOR_CATALOG: readonly ExecutorCatalogEntry[] = [
       "https://cdn.deepseek.com/policies/en-US/deepseek-terms-of-use.html",
     packageName: "@deepseek-ai/dsh",
     bin: "dsh",
-    recommendedVersion: "0.2.0-rc.2",
-    verifiedVersions: ["0.2.0-rc.2"],
-    minimumNode: "26.4.0",
+    recommendedVersion: "0.3.0-rc.2",
+    verifiedVersions: ["0.3.0-rc.2", "0.2.0-rc.2"],
+    minimumNode: "26.13.1",
     args: ["--profile", "airoom"],
     authentication: [
       { id: "account", label: "DeepSeek 官方账号登录", kind: "browser" },
     ],
     capabilities: ["ACP", "原生工具", "独立账号目录"],
     limitations: [
-      "需要标准 Node.js ≥ 26.4.0；内置环境不兼容时使用经校验的官方便携备用环境。",
+      "DSH 0.3.0-rc.2 需要 Node.js 24.22.3 以上的 24.x，或 26.13.1 及以上。Mac Beta 已内置兼容版本。",
     ],
     sources: [
       "https://registry.npmjs.org/@deepseek-ai/dsh",

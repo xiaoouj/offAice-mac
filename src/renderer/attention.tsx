@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { CheckCheck, CircleHelp, GitMerge, Inbox, KeyRound, ListChecks, MessageCircleQuestion, ShieldCheck, Split, X } from 'lucide-react';
 import { ATTENTION_KINDS, type AttentionItem, type AttentionSummary } from '../shared/attention';
@@ -21,7 +22,7 @@ const kindsIn = (summary: AttentionSummary) => [...new Set<string>([...ATTENTION
 
 const today = (at: string) => new Date(at).toDateString() === new Date().toDateString();
 
-/** One line in the sidebar summarising what waits on the user. */
+/** Summarise pending items for the icon tooltip. */
 export function attentionLine(summary?: AttentionSummary) {
   if (!summary?.total) return '暂时没有需要你处理的事';
   return kindsIn(summary).map(kind => `${summary.items.filter(item => item.kind === kind).length} 项${kindOf(kind).label}`).join(' · ');
@@ -32,7 +33,7 @@ export function AttentionEntry({ summary, onOpen, onIgnore }: { summary?: Attent
   const [open, setOpen] = useState(false);
   const [ignoring,setIgnoring]=useState(''),[error,setError]=useState('');
   const button = useRef<HTMLButtonElement>(null), panel = useRef<HTMLDivElement>(null);
-  const [top, setTop] = useState(0);
+  const [position, setPosition] = useState({top:12,left:12});
   const total = summary?.total ?? 0;
   useEffect(() => {
     if (!open) return;
@@ -44,17 +45,28 @@ export function AttentionEntry({ summary, onOpen, onIgnore }: { summary?: Attent
   // Open level with the entry; move up only as far as the panel's real height needs.
   useLayoutEffect(() => {
     if (!open) return;
-    const rect = button.current?.getBoundingClientRect(), height = panel.current?.offsetHeight ?? 0;
-    if (rect) setTop(Math.max(12, Math.min(rect.top, window.innerHeight - height - 12)));
+    const trigger=button.current!, side=trigger.closest('.sidebar')!;
+    const place=()=>{
+      const rect=trigger.getBoundingClientRect();
+      const top=Math.max(12,Math.min(rect.top, window.innerHeight-panel.current!.offsetHeight-12));
+      const left=Math.max(12,Math.min(side.getBoundingClientRect().right+8,window.innerWidth-panel.current!.offsetWidth-12));
+      setPosition({top,left});
+    };
+    place();
+    const observer=new ResizeObserver(place);
+    observer.observe(panel.current!);observer.observe(side);
+    window.addEventListener('scroll',place,true);
+    window.addEventListener('resize',place);
+    return ()=>{observer.disconnect();window.removeEventListener('scroll',place,true);window.removeEventListener('resize',place);};
   }, [open, total]);
   function toggle() { setOpen(value => !value); }
   async function ignore(item:AttentionItem){if(!onIgnore||ignoring)return;setIgnoring(item.id);setError('');try{await onIgnore(item);}catch(e){setError(errorText(e));}finally{setIgnoring('');}}
   return <>
-    <button type="button" ref={button} className={`attention-entry ${total ? 'has-items' : ''}`} aria-haspopup="dialog" aria-expanded={open} onClick={toggle}>
-      <Inbox size={16} /><span><strong>待你处理</strong><small>{attentionLine(summary)}</small></span>
-      {total > 0 && <span className="attention-count" aria-label={`${total} 项待处理`}>{total}</span>}
+    <button type="button" ref={button} className="icon-button team-inbox" aria-label={total ? `待你处理，${total} 项` : '待你处理'} title={`待你处理 · ${attentionLine(summary)}`} aria-haspopup="dialog" aria-expanded={open} onClick={toggle}>
+      <Inbox size={15} aria-hidden="true" />
+      {total > 0 && <span className="attention-count" aria-hidden="true">{total>99?'99+':total}</span>}
     </button>
-    {open && <div ref={panel} className="attention-panel" role="dialog" aria-label="待你处理" style={{ top, maxHeight: `min(560px, calc(100vh - ${top + 12}px))` }}>
+    {open && createPortal(<div ref={panel} className="attention-panel" role="dialog" aria-label="待你处理" style={position}>
       <div className="attention-panel-head"><strong>待你处理</strong><small>{total ? `共 ${total} 项，点一项就去对应的地方` : ''}</small>
         <button type="button" className="icon-button" aria-label="关闭待处理" title="关闭待处理" onClick={() => setOpen(false)}><X size={15} /></button></div>
       {total ? <div className="attention-groups">{kindsIn(summary!).map(kind => <section key={kind} className={`attention-group kind-${kind}`} aria-label={kindOf(kind).label}>
@@ -63,7 +75,7 @@ export function AttentionEntry({ summary, onOpen, onIgnore }: { summary?: Attent
       </section>)}</div>
         : <p className="attention-empty">问题、审批、登录、待核对和待验收都会出现在这里。现在没有要你处理的事。</p>}
       {error&&<p role="alert" className="inline-notice error">{error}</p>}
-    </div>}
+    </div>,document.body)}
   </>;
 }
 

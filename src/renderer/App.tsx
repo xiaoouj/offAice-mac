@@ -1,7 +1,14 @@
+import {RoomGem} from "./room-gem";
+import {FloatingWorkbench} from './workbench-tools';
+import {TitlebarTheme} from './titlebar-theme';
+import {linkedCards} from './members';
+import {R1BoardView,R1Provider} from './r1';
+import {Welcome,PrismMark} from './prism';
 import {applySnapshotPatch,acceptSnapshot} from '../shared/snapshot-sync';
 import { ProjectRoom } from './project-room';
 import {MemberReports} from './member-reports';
 import type {ReportEntry} from './report-switcher';
+import {PrismUsage} from './prism-usage';
 import {MemberDesk} from './member-desk';
 import type {MemberReportPage} from '../shared/project-workbench';
 import './project-workbench.css';
@@ -14,10 +21,10 @@ import type { RoomFocus } from './room';
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity, CalendarClock, AlertCircle, CheckCircle2, ChevronDown, ChevronRight,
-  Folder, FolderOpen, Globe2, Plus, RefreshCw, Settings2, StopCircle, Users, X,
-  MoreHorizontal, Trash2, GitMerge, Pencil, MessagesSquare, IdCard, Laptop,
+  Folder, FolderOpen, Globe2, Plus, RefreshCw, Settings2, StopCircle, X,
+  MoreHorizontal, Trash2, GitMerge, Pencil, IdCard, Laptop, Workflow, House,
 } from 'lucide-react';
-import { BUILTIN_MEMBERS, DEFAULT_PROFILE, DEFAULT_SETTINGS, rememberExecutors } from '../shared/defaults';
+import { DEFAULT_PROFILE, DEFAULT_SETTINGS, rememberExecutors } from '../shared/defaults';
 import type { Project, ProviderId, Session, Settings, Snapshot } from '../shared/types';
 import { ErrorBoundary } from './ErrorBoundary';
 import { Avatar, MOOD_TEXT, Portrait, TeamColors, TeamProvider, makeTeam, memberIdOf, moodOf, type Mood, type Team, type TeamMember } from './members';
@@ -28,7 +35,7 @@ import { needsMembers, saveProjectMembers } from './project-members';
 import { RoomView } from './room';
 import {RoundtableView,type RoundtableRequest} from './roundtable';
 import {RoundtableNavigation} from './roundtable-navigation';
-import { SetupChecklist } from './setup';
+
 import { MemberCard, type MemberCardTarget, type MemberStatus } from './member-card';
 
 /** The team room beside the open session: remembered per computer, offered from this window width. */
@@ -56,8 +63,7 @@ const withDefaults = (snapshot: Snapshot): Snapshot => {
   rememberExecutors(snapshot.executors ?? []);
   return withSnapshotDefaults(snapshot);
 };
-// A missing roster is a legacy backend; an explicit [] is a real empty team and must stay empty.
-const withSnapshotDefaults = (snapshot: Snapshot): Snapshot => ({ ...snapshot, executors: snapshot.executors ?? [], members: snapshot.members ?? BUILTIN_MEMBERS, profile: snapshot.profile ?? DEFAULT_PROFILE, room: { ...EMPTY_SNAPSHOT.room, ...snapshot.room, threads: snapshot.room?.threads ?? EMPTY_SNAPSHOT.room.threads } });
+const withSnapshotDefaults = (snapshot: Snapshot): Snapshot => ({ ...snapshot, executors: snapshot.executors ?? [], members: snapshot.members ?? [], profile: snapshot.profile ?? DEFAULT_PROFILE, room: { ...EMPTY_SNAPSHOT.room, ...snapshot.room, threads: snapshot.room?.threads ?? EMPTY_SNAPSHOT.room.threads } });
 
 /** Combine event lists without duplicates, keeping the first list's order and appending newer ones. */
 
@@ -66,7 +72,7 @@ type Toast = { id: number; text: string; error?: boolean };
 
 const THEME_KEY = 'airoom.theme';
 function readTheme(): ThemeChoice {
-  try { const value = localStorage.getItem(THEME_KEY); return value === 'light' || value === 'dark' ? value : 'system'; } catch { return 'system'; }
+  try { const value = localStorage.getItem(THEME_KEY); return value === 'light' || value === 'system' ? value : 'dark'; } catch { return 'dark'; }
 }
 
 /** Mostly-Latin reasoning is the member's original language; say so instead of leaving it unexplained. */
@@ -92,7 +98,7 @@ export default function App() {
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('members');
   const [settingsEditing, setSettingsEditing] = useState<string | null>(null);
   const [settingsFocus, setSettingsFocus] = useState<string | null>(null);
-  const [view, setView] = useState<'work' | 'room' | 'project' | 'desk' | 'reports' | 'roundtable'>('work');
+  const [view, setView] = useState<'work' | 'board' | 'room' | 'project' | 'desk' | 'reports' | 'roundtable'>('work');
   const [deskMemberId,setDeskMemberId]=useState('codex'),[reportMemberId,setReportMemberId]=useState('codex'),[reportRosterState,setReportRoster]=useState<{projectId:string;members:MemberReportPage['members']}>({projectId:'',members:[]});
   const reportRoster=reportRosterState.projectId===projectId?reportRosterState.members:[];
   const reportEntries:ReportEntry[]=reportRoster.map(m=>({...m,unread:snapshot.rooms?.some(r=>r.roomId===`report:${projectId}:${m.id}`&&r.unread)}));
@@ -105,6 +111,18 @@ export default function App() {
   const [restarting, setRestarting] = useState(false);
   const [installs, setInstalls] = useState<Installs>({});
   const [theme, setTheme] = useState<ThemeChoice>(readTheme);
+  const chooseTheme=useCallback((value:ThemeChoice)=>{
+    setTheme(value);
+    window.dispatchEvent(new Event('r1-theme-choice'));
+  },[]);
+  useEffect(()=>{
+    const choose=(event:Event)=>{
+      const value=(event as CustomEvent).detail;
+      if(['light','dark','system'].includes(value))setTheme(value);
+    };
+    window.addEventListener('r1-prism-theme',choose);
+    return ()=>window.removeEventListener('r1-prism-theme',choose);
+  },[]);
   const [menu, setMenu] = useState<MenuState>(null);
   const [renaming, setRenaming] = useState<{ kind: 'session' | 'project'; id: string; value: string } | null>(null);
   const [confirm, setConfirm] = useState<{ kind: 'delete-session' | 'remove-project' | 'discard'; id: string; discard: boolean } | null>(null);
@@ -195,7 +213,7 @@ export default function App() {
     const timer = window.setTimeout(() => setToast(null), toast.error ? 9000 : 4500);
     return () => window.clearTimeout(timer);
   }, [toast]);
-  const team: Team = useMemo(() => makeTeam(snapshot.members,snapshot.removedMembers), [snapshot.members,snapshot.removedMembers]);
+  const team: Team = useMemo(() => makeTeam(snapshot.members,snapshot.removedMembers,snapshot.unlinkedMembers), [snapshot.members,snapshot.removedMembers,snapshot.unlinkedMembers]);
   // The chat room lives in a hidden project; project lists and pickers only show real work.
   const loungeId = snapshot.projects.find(project => project.kind === 'lounge')?.id;
   const workProjects = useMemo(() => snapshot.projects.filter(project => !project.kind), [snapshot.projects]);
@@ -321,20 +339,35 @@ export default function App() {
   async function prepareMemberStop(memberId:string){setMemberStopError('');try{setMemberStop(await invoke('member.stop.preview',{memberId}));}catch(e){notify(errorText(e));}}
   async function confirmMemberStop(){if(!memberStop)return;setMemberStopping(true);setMemberStopError('');try{const r=await invoke<{remaining:unknown[]}>('member.stop',{memberId:memberStop.memberId,token:memberStop.token,confirm:true});if(r.remaining.length)setMemberStopError('停止要求已发送，仍有运行正在核对退出。请等待并查看实际记录。');else setMemberStop(undefined);}catch(e){setMemberStopError(errorText(e));try{setMemberStop(await invoke('member.stop.preview',{memberId:memberStop.memberId}));}catch{}}finally{setMemberStopping(false);}}
   const [memberCard, setMemberCard] = useState<MemberCardTarget | null>(null);
+  useEffect(()=>{window.dispatchEvent(new Event('r1-view'));},[view,deskMemberId]);
+  useEffect(()=>{
+    const busy=snapshot.runs.find(r=>isActiveRun(r)),last=busy??[...snapshot.runs].sort((a,b)=>b.createdAt.localeCompare(a.createdAt))[0];
+    if(!last)return;
+    const phase=busy?'working':['completed','ended'].includes(last.status)?'done':last.status==='failed'?'error':'stopped';
+    const event=busy?snapshot.events.findLast(e=>e.runId===busy.id&&e.kind==='tool'):undefined;
+    const hint=event?.text?.slice(0,180)??'';
+    const activity=busy?.status==='waiting_user'?'approval':/测试|\b(test|vitest|jest|pytest)\b/i.test(hint)?'testing':
+      /写入|编辑|修改|apply_patch|fileChange|write_file/i.test(hint)?'editing':/命令|command|shell/i.test(hint)?'running':'working';
+    window.dispatchEvent(new CustomEvent('r1-task',{detail:{id:last?.id,phase,activity}}));
+  },[snapshot.runs,snapshot.events]);
   const closeMemberCard = useCallback(() => setMemberCard(null), []);
   const openMemberCard = (memberId: string, anchor: Element) => setMemberCard(current => current?.memberId === memberId ? null : { memberId, rect: anchor.getBoundingClientRect() });
 
-  return <TeamProvider value={team}><RoundtableNavigation.Provider value={source=>{const {projectId,...ref}=source;setRoundtableRequest({projectId,source:ref,nonce:Date.now()});setView('roundtable');setSessionId('');}}><TeamColors team={team} /><div className={`app-shell side-hidden`}>
-    <aside className="sidebar">
+  return <TeamProvider value={team}><R1Provider snapshot={snapshot} invoke={invoke} desk={openDesk} connect={()=>openSettings('connections')} round={d=>{setRoundtableRequest({nonce:Date.now(),originDeskId:d?.originDeskId,brief:d?.material,briefTitle:d?.title});setView('roundtable');setSessionId('');}}><RoundtableNavigation.Provider value={source=>{const {projectId,...ref}=source;setRoundtableRequest({projectId,source:ref,nonce:Date.now()});setView('roundtable');setSessionId('');}}><TeamColors team={team} /><div data-app-shell-workspace-row="" className={`app-shell side-hidden`}>
+    <aside className="sidebar" data-app-shell-left-panel-appearance="">
+      <TitlebarTheme theme={theme} onTheme={chooseTheme}/>
       <button type="button" className="brand" onClick={() => { setView('work'); setSessionId(''); }} title="回到团队主页">
-        <span className="brand-mark" aria-hidden="true"><span /><span /><span /></span>
-        <span className="brand-text"><strong>AIROOM</strong><span>Mac Beta · 我们的 AI 工作室</span></span>
+        <PrismMark/>
+        <span className="brand-text"><strong>AIROOM <b>R1</b></strong><span>Revolution One</span></span>
       </button>
 
       <div className="sidebar-scroll">
-      <div className="sidebar-section-label"><span>团队</span><span className="team-header-actions"><IconButton label="自动功能与定时任务" onClick={()=>setAutomationOpen(true)}><CalendarClock size={14}/></IconButton><IconButton label="用量与额度" onClick={()=>setQuotaOpen(true)}><Activity size={14}/></IconButton><IconButton label="检查所有成员" onClick={() => void probe()} disabled={probing || !snapshot.backendReady}><RefreshCw size={14} className={probing ? 'spin' : ''} /></IconButton></span></div>
+      <button type="button" className="r1-nav" aria-current={view==='work'?'page':undefined} onClick={()=>{setView('work');setSessionId('');}}><House size={16}/>团队主页</button>
+      <div className="sidebar-section-label"><span>团队</span><span className="team-header-actions">
+        <AttentionEntry summary={snapshot.attention} onOpen={openAttention} onIgnore={item=>invoke('attention.dismiss',{id:item.id,fingerprint:item.fingerprint})} />
+        <IconButton label="自动功能与定时任务" onClick={()=>setAutomationOpen(true)}><CalendarClock size={14}/></IconButton><IconButton label="用量与额度" onClick={()=>setQuotaOpen(true)}><Activity size={14}/></IconButton><IconButton label="检查所有成员" onClick={() => void probe()} disabled={probing || !snapshot.backendReady}><RefreshCw size={14} className={probing ? 'spin' : ''} /></IconButton></span></div>
       <ErrorBoundary area="团队列表" compact><div className="team-roster">
-        {team.members.filter(member=>!member.card.cardHidden).map(member => {
+        {linkedCards(team,snapshot).map(member => {
           const id = member.id;
           const status = memberStatus(id);
           const running = allRunning.some(run=>memberOfSession.get(run.sessionId)===id);
@@ -348,11 +381,11 @@ export default function App() {
       </div></ErrorBoundary>
       <nav className="place-list" aria-label="房间">
       <button type="button" className={`room-entry ${view === 'room' ? 'selected' : ''} ${snapshot.room.state.active ? 'active' : ''}`} aria-current={view==='room'?'page':undefined} onClick={() => setView('room')}>
-        <MessagesSquare size={16} /><span><strong>茶歇室</strong><small>{snapshot.room.state.active ? `${team.get(snapshot.room.state.speaking)?.name ?? '大家'} 正在说话…` : snapshot.room.messages.length ? `${snapshot.room.messages.length} 条消息` : '闲聊或开会，不绑定项目'}</small></span>
+        <RoomGem compact/><span><strong>茶歇室</strong><small>{snapshot.room.state.active ? `${team.get(snapshot.room.state.speaking)?.name ?? '大家'} 正在说话…` : snapshot.room.messages.length ? `${snapshot.room.messages.length} 条消息` : '闲聊或开会，不绑定项目'}</small></span>
         {snapshot.room.state.active && <span className="status-dot active" />}
       </button>
-      <button type="button" className={'room-entry '+(view==='roundtable'?'selected':'')} aria-current={view==='roundtable'?'page':undefined} onClick={()=>{setView('roundtable');setSessionId('');}}><Users size={16}/><span><strong>圆桌</strong><small>{snapshot.roundtable?.topics.length?snapshot.roundtable.topics.length+' 个议题':'独立评审、比稿与方案比较'}</small></span></button>
-      <AttentionEntry summary={snapshot.attention} onOpen={openAttention} onIgnore={item=>invoke('attention.dismiss',{id:item.id,fingerprint:item.fingerprint})} />
+      <button type="button" className={'room-entry '+(view==='roundtable'?'selected':'')} aria-current={view==='roundtable'?'page':undefined} onClick={()=>{setView('roundtable');setSessionId('');}}><RoomGem meeting compact/><span><strong>圆桌</strong><small>{snapshot.roundtable?.topics.length?snapshot.roundtable.topics.length+' 个议题':'独立评审、比稿与方案比较'}</small></span></button>
+      <button type="button" className={'room-entry '+(view==='board'?'selected':'')} aria-current={view==='board'?'page':undefined} aria-label="协作与交接" onClick={()=>{setView('board');setSessionId('');}}><Workflow size={16}/><span><strong>协作与交接</strong><small>分配任务、交叉评审与分发</small></span></button>
       </nav>
 
       <div className="sidebar-section-label"><span>项目</span><IconButton label="添加项目" onClick={() => setModal('project')} disabled={!snapshot.backendReady}><Plus size={15} /></IconButton></div>
@@ -369,21 +402,30 @@ export default function App() {
       </div>
 
       <div className="sidebar-footer">
+        <PrismUsage key={snapshot.restoreEpoch} snapshot={snapshot} invoke={invoke}
+          current={view==='desk'?snapshot.rooms?.find(r=>r.roomId==='desk:'+deskMemberId)?.sessionId:sessionId||undefined}
+          provider={view==='desk'?snapshot.members.find(m=>m.id===deskMemberId)?.executor:undefined}/>
         <span className={`backend-state ${snapshot.backendReady ? 'ready' : ''}`}><span className="status-dot" />{snapshot.backendReady ? '本机工作台已连接' : loaded ? '后端未连接' : '正在连接'}</span>
         <button className="sidebar-settings" onClick={() => openSettings('connections')}><Settings2 size={15} /><span>设置与连接</span></button>
       </div>
     </aside>
 
+    <FloatingWorkbench key={snapshot.restoreEpoch} snapshot={snapshot} view={view}
+      project={view==='project'||view==='reports'?project:undefined}
+      memberId={view==='desk'?deskMemberId:view==='reports'?reportMemberId:undefined}
+      onSettings={()=>openSettings('connections')}>
     <div className="workspace">
       {!snapshot.backendReady && loaded && <div className="backend-banner" role="status"><AlertCircle size={16} /><span>{backendMessage || '后端尚未就绪，连接恢复前不会发送任务。'}</span><button onClick={() => void refresh().catch(error => notify(errorText(error), true))}>重新连接</button>{window.airoom && <button disabled={restarting} onClick={() => void restartBackend()}>{restarting ? '正在重启…' : '重启后端'}</button>}</div>}
       {view==='roundtable'?<ErrorBoundary area="圆桌" resetKey={snapshot.roundtable?.currentTopicId}><RoundtableView snapshot={snapshot} invoke={invoke} request={roundtableRequest} onHandled={()=>setRoundtableRequest(undefined)} onProject={id=>{setProjectId(id);setView('project');setSessionId('');}}/></ErrorBoundary>:view==='reports'&&project?<ErrorBoundary area="个人汇报" resetKey={project.id+reportMemberId}><MemberReports key={project.id+':'+reportMemberId} project={project} memberId={reportMemberId} snapshot={snapshot} invoke={invoke} reports={reportEntries} onOpenReport={openReport} onMeeting={()=>setView('project')} onDesk={team.get(reportMemberId)?()=>openDesk(reportMemberId):undefined}/></ErrorBoundary>:view==='desk'?<ErrorBoundary area="个人工位" resetKey={deskMemberId}><MemberDesk key={deskMemberId} memberId={deskMemberId} snapshot={snapshot} invoke={invoke} onSettings={()=>openSettings('members',deskMemberId)}/></ErrorBoundary>:view === 'project' && project ? <ErrorBoundary area="项目会议室" resetKey={project.id}><ProjectRoom key={project.id} snapshot={snapshot} project={project} invoke={invoke} reports={reportEntries} onOpenReport={openReport}onRoundtable={source=>{setRoundtableRequest('topicId' in source?{topicId:source.topicId,nonce:Date.now()}:{projectId:project.id,source,nonce:Date.now()});setView('roundtable');setSessionId('');}} onOpenSession={id => {const target=snapshot.sessions.find(s=>s.id===id);if(target)openRecordedSession(target);}} /></ErrorBoundary>
-        : view === 'room' ? <ErrorBoundary area="聊天室" resetKey={snapshot.room.currentThreadId}><RoomView snapshot={snapshot} invoke={invoke} focus={roomFocus} onOpenSession={(target, id) => { const recorded=snapshot.sessions.find(s=>s.id===id);if(recorded)openRecordedSession(recorded); }} /></ErrorBoundary> : <ErrorBoundary area="主页" resetKey={projectId}><Welcome project={project} snapshot={snapshot} team={team} moods={moods} invoke={invoke} onSettingsTab={(tab, focus) => openSettings(tab, null, focus ?? null)} onProject={() => setModal('project')} onCard={openMemberCard} onCollaboration={() => openCollaboration()} /></ErrorBoundary>}
+        : view === 'room' ? <ErrorBoundary area="聊天室" resetKey={snapshot.room.currentThreadId}><RoomView snapshot={snapshot} invoke={invoke} focus={roomFocus} onOpenSession={(target, id) => { const recorded=snapshot.sessions.find(s=>s.id===id);if(recorded)openRecordedSession(recorded); }} /></ErrorBoundary> : <ErrorBoundary area="主页" resetKey={projectId}>{view==='board'?<R1BoardView invoke={invoke} onProject={()=>setModal('project')} meeting={openCollaboration}/>:
+          <Welcome {...{project,snapshot,moods}} onCard={openMemberCard} onInvite={openCollaboration} manage={id=>openSettings('members',id??null)}/>}</ErrorBoundary>}
     </div>
+    </FloatingWorkbench>
     {toast && <div className={`toast ${toast.error ? 'error' : ''}`} role={toast.error ? 'alert' : 'status'} key={toast.id}>{toast.error ? <AlertCircle size={17} /> : <CheckCircle2 size={17} />}<span>{toast.text}</span><IconButton label="关闭提示" onClick={() => setToast(null)}><X size={14} /></IconButton></div>}
     {hierarchy&&<ProjectHierarchyModal key={hierarchy.mode+hierarchy.target.id} {...hierarchy} snapshot={snapshot} invoke={invoke} onClose={()=>setHierarchy(undefined)} onCreate={createdProject} onSaved={async()=>{await refresh();notify('项目归属与修改范围已保存。');}}/>}
     {modal && <ErrorBoundary area={modal === 'settings' ? '设置' : modal === 'project' ? '添加项目' : modal === 'session' ? '新建会话' : modal === 'invite' ? '请大家一起来' : '协作'} onDismiss={() => setModal(null)}>
       {modal === 'project' && <ProjectModal invoke={invoke} onClose={() => setModal(null)} onCreate={createdProject} />}
-      {modal === 'settings' && <SettingsModal snapshot={snapshot} invoke={invoke} onClose={() => setModal(null)} notify={notify} installs={installs} onInstall={onInstall} theme={theme} onTheme={setTheme} initialTab={settingsTab} initialFocus={settingsFocus} initialEditing={settingsEditing} />}
+      {modal === 'settings' && <SettingsModal snapshot={snapshot} invoke={invoke} onClose={() => setModal(null)} notify={notify} installs={installs} onInstall={onInstall} theme={theme} onTheme={chooseTheme} initialTab={settingsTab} initialFocus={settingsFocus} initialEditing={settingsEditing} />}
       {modal === 'invite' && <InviteModal snapshot={snapshot} invoke={invoke} initialProjectId={inviteProject} onClose={() => setModal(null)} onCreateProject={createdInviteProject} onDone={enterMeeting} />}
 
     </ErrorBoundary>}
@@ -415,49 +457,11 @@ export default function App() {
         <div className="modal-footer"><button className="button quiet" onClick={() => setConfirm(null)}>取消</button><button className="button danger-solid" onClick={() => void runConfirm()}><Trash2 size={14} />{confirm.kind === 'delete-session' ? '删除会话' : confirm.kind === 'remove-project' ? '移除项目' : '丢弃副本'}</button></div>
       </Modal>;
     })()}
-  </div></RoundtableNavigation.Provider></TeamProvider>;
+  </div></RoundtableNavigation.Provider></R1Provider></TeamProvider>;
 }
 
 function RenameInput({ value, label, onChange, onCommit, onCancel }: { value: string; label: string; onChange: (value: string) => void; onCommit: () => void; onCancel: () => void }) {
   return <input className="rename-input" aria-label={label} value={value} autoFocus maxLength={120} onFocus={event => event.target.select()} onChange={event => onChange(event.target.value)} onBlur={onCommit}
     onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); onCommit(); } else if (event.key === 'Escape') { event.preventDefault(); onCancel(); } }} />;
-}
-
-function Welcome({ project, snapshot, team, moods, invoke, onProject, onSettingsTab, onCard, onCollaboration }: {
-  project?: Project; snapshot: Snapshot; team: Team; moods: Record<string, Mood>; invoke: Invoke; onSettingsTab: (tab: SettingsTab, focus?: string) => void; onProject: () => void;
-  onCard: (memberId: string, anchor: Element) => void; onCollaboration: () => void;
-}) {
-  const ready = (member: TeamMember) => runnable(snapshot.providers.find(item => item.id === member.executor));
-  const visible=team.members.filter(member=>!member.card.cardHidden),readyCount=team.members.filter(ready).length;
-  const readyNames = visible.filter(ready).map(member => member.name);
-  return <div className="studio-welcome">
-    <div className="welcome-hero">
-      <span className="welcome-eyebrow">{greeting()}{project ? ` · ${project.name}` : ''}</span>
-      <h1>{project ? '今天想请谁来帮忙？' : '欢迎来到 AIROOM，\n我们一起工作的房间。'}</h1>
-      <p className="welcome-description">{readyNames.length ? `${readyNames.join('、')} 都在这里。点一位成员的卡片，就能和 TA 开始工作。` : !visible.length&&team.members.length?'人物卡已隐藏。可以在设置中重新显示，已有对话和连接照常使用。':'先在设置里添加人物卡并把成员连接好，大家就能开工了。'}</p>
-      <div className="welcome-buttons">
-        <button className={`button ${snapshot.projects.some(item => !item.kind) ? 'secondary' : 'primary'}`} disabled={!snapshot.backendReady || readyCount < 2} title={readyCount < 2 ? '至少需要两位已准备好的成员' : '选一个项目，请大家进入它的会议室'} onClick={onCollaboration}><Users size={15} />请大家一起来</button>
-        <button className="button secondary" onClick={()=>onSettingsTab('members')}><IdCard size={15}/>管理人物卡</button>
-        {!project && !snapshot.projects.some(item => !item.kind) && <button className="button secondary" disabled={!snapshot.backendReady} onClick={onProject}><Plus size={16} />添加第一个项目</button>}
-      </div>
-    </div>
-    {!snapshot.providers.some(info=>info.path||info.runtimeReady)&&!Object.values(snapshot.settings.paths).some(Boolean)&&!(snapshot.executors??[]).length&&<section className="catalog-first-use"><strong>开始使用：选择成员 → 下载官方程序 → 登录</strong><p>AIROOM 已带好下载所需的运行环境。选择想用的成员，由工作台下载并配置，再通过厂商官方页面或 API Key 登录。</p><button className="button primary" onClick={()=>onSettingsTab('members','catalog')}>选择并下载执行端</button></section>}
-    <SetupChecklist snapshot={snapshot} team={team} invoke={invoke} onSettings={onSettingsTab} onProject={onProject} />
-    <div className={`team-stage ${visible.length > 3 ? 'many' : ''}`} style={{ '--stage-cols': Math.max(1, Math.min(visible.length, 4)) } as CSSProperties} role="list" aria-label="团队成员">
-      {visible.map((member, index) => {
-        const info = snapshot.providers.find(item => item.id === member.executor), mood = moods[member.id];
-        return <div role="listitem" className={`stage-card member-${member.id} ${mood ? `mood-${mood}` : ''}`} key={member.id} style={{ animationDelay: `${index * 90}ms` }}>
-          <button type="button" className="stage-card-hit" aria-haspopup="dialog" aria-label={`查看 ${member.name} 的人物卡片`} onClick={event => onCard(member.id, event.currentTarget.parentElement ?? event.currentTarget)} />
-          <Portrait member={member} className="stage-portrait" />
-          <div className="stage-caption">
-            <strong>{member.name}</strong><small>{member.product}</small>
-            <span className="stage-status">{mood === 'resting' || mood === 'working' || mood === 'waiting' ? MOOD_TEXT[mood] : providerSummary(info)}</span>
-            <p>{member.motto ? `「${member.motto}」` : '　'}</p>
-          </div>
-        </div>;
-      })}
-    </div>
-    <div className="welcome-footer"><span><Globe2 size={13} />{snapshot.settings.networkMode === 'tun' ? '网络沿用当前 TUN 环境' : '网络使用已配置的代理'} · 所有记录保存在本机</span></div>
-  </div>;
 }
 

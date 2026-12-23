@@ -39,7 +39,7 @@ const kindIcon = (item: Attachment) => item.kind === 'text' ? <FileText size={16
 /** The files about to be sent, each removable. */
 export function AttachmentTray({ items, onRemove }: { items: Attachment[]; onRemove: (id: string) => void }) {
   if (!items.length) return null;
-  return <div className="attachment-tray" aria-label="待发送的附件">{items.map(item => <span className="attachment-chip" key={item.id}>
+  return <div data-composer-attachments="" className="attachment-tray" aria-label="待发送的附件">{items.map(item => <span data-composer-attachment="" className="attachment-chip" key={item.id}>
     {item.kind === 'image' ? <img src={attachmentUrl(item)} alt="" /> : <span className="attachment-icon">{kindIcon(item)}</span>}
     <span className="attachment-meta"><strong title={item.name}>{item.name}</strong><small>{sizeText(item.size)}</small></span>
     <button type="button" aria-label={`移除附件 ${item.name}`} onClick={() => onRemove(item.id)}><X size={12} /></button>

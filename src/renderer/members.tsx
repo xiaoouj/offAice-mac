@@ -1,5 +1,15 @@
+import hunyuanArt from './assets/members/hunyuan.webp';
+import minimaxArt from './assets/members/minimax.webp';
+import llamaArt from './assets/members/llama.webp';
+import mistralArt from './assets/members/mistral.webp';
+import seedArt from './assets/members/seed.webp';
+import qwenArt from './assets/members/qwen.webp';
+import glmArt from './assets/members/glm.webp';
+import kimiArt from './assets/members/kimi.webp';
+import grokArt from './assets/members/grok.webp';
 import { createContext, useContext, useState, type CSSProperties, type SyntheticEvent } from 'react';
 import type { MemberProfile, PermissionMember, ProviderInfo, RunSummary, Session } from '../shared/types';
+import { PORTRAITS, type PortraitId } from '../shared/portraits';
 import { BUILTIN_MEMBERS, PORTRAIT_SCALE, PROVIDER_NAMES } from '../shared/defaults';
 import claudiaArt from './assets/members/claudia.webp';
 import gptiaArt from './assets/members/gptia.webp';
@@ -8,10 +18,19 @@ import geminiArt from './assets/members/gemini.webp';
 
 /** Built-in artwork and where the face sits in it (fractions of the artwork). */
 const BUILTIN_ART: Record<string, { art: string; face: { x: number; y: number; zoom: number }; aspect: number }> = {
-  claude: { art: claudiaArt, face: { x: 0.5, y: 0.123, zoom: 3.6 }, aspect: 1720 / 960 },
-  codex: { art: gptiaArt, face: { x: 0.487, y: 0.113, zoom: 3.6 }, aspect: 1720 / 960 },
-  dsh: { art: dsArt, face: { x: 0.533, y: 0.118, zoom: 3.3 }, aspect: 1344 / 750 },
-  gemini: { art: geminiArt, face: { x: 0.49, y: 0.128, zoom: 3.6 }, aspect: 1720 / 960 },
+  claude: { art: claudiaArt, face: { x: 0.508, y: 0.103, zoom: 3.45 }, aspect: 1720 / 960 },
+  codex: { art: gptiaArt, face: { x: 0.485, y: 0.149, zoom: 3.45 }, aspect: 1720 / 960 },
+  dsh: { art: dsArt, face: { x: 0.494, y: 0.151, zoom: 3.45 }, aspect: 1344 / 750 },
+  grok: { art: grokArt, face: { x: 0.63, y: 0.229, zoom: 3.45 }, aspect: 5504 / 3072 },
+  kimi: { art: kimiArt, face: { x: 0.507, y: 0.15, zoom: 3.45 }, aspect: 2048 / 1152 },
+  glm: { art: glmArt, face: { x: 0.495, y: 0.161, zoom: 3.45 }, aspect: 2048 / 1152 },
+  qwen: { art: qwenArt, face: { x: 0.51, y: 0.147, zoom: 3.45 }, aspect: 5504 / 3072 },
+  seed: { art: seedArt, face: { x: 0.466, y: 0.13, zoom: 3.45 }, aspect: 5504 / 3072 },
+  mistral: { art: mistralArt, face: { x: 0.55, y: 0.156, zoom: 3.45 }, aspect: 1672 / 941 },
+  llama: { art: llamaArt, face: { x: 0.498, y: 0.145, zoom: 3.45 }, aspect: 5504 / 3072 },
+  minimax: { art: minimaxArt, face: { x: 0.494, y: 0.139, zoom: 3.45 }, aspect: 5504 / 3072 },
+  hunyuan: { art: hunyuanArt, face: { x: 0.487, y: 0.184, zoom: 3.45 }, aspect: 2048 / 1152 },
+  gemini: { art: geminiArt, face: { x: 0.495, y: 0.17, zoom: 3.45 }, aspect: 1720 / 960 },
 };
 export const assetUrl = (file: string) => `airoom-asset://local/${encodeURIComponent(file)}`;
 
@@ -32,7 +51,7 @@ export function buildTeam(profiles: MemberProfile[]): TeamMember[] {
     const builtIn = BUILTIN_ART[card.templateId ?? card.id];
     const art = card.portrait ? assetUrl(card.portrait) : card.builtIn || card.templateId ? builtIn?.art : undefined;
     return {
-      id: card.id, executor: card.executor, name: card.name, product: PROVIDER_NAMES[card.executor], motto: card.motto ?? '',
+      id: card.id, executor: card.executor, name: card.name, product: card.unlinked?'待关联':PROVIDER_NAMES[card.executor], motto: card.motto ?? '',
       color: card.color ?? BUILTIN_MEMBERS.find(member => member.id === card.id)?.color ?? '#8a6a52',
       art, aspect: card.portrait ? undefined : builtIn?.aspect, avatarImage: card.avatar ? assetUrl(card.avatar) : undefined, avatarFace: card.avatar ? card.avatarFace : undefined,
       face: card.face ?? (card.portrait ? { x: 0.5, y: 0.15, zoom: 3 } : builtIn?.face ?? { x: 0.5, y: 0.15, zoom: 3 }),
@@ -42,15 +61,16 @@ export function buildTeam(profiles: MemberProfile[]): TeamMember[] {
   });
 }
 
-/** The seat kept for teammates who are not connected yet. */
-export const GEMINI_SEAT: TeamMember = {
-  id: 'gemini', executor: 'claude', name: 'Gemini', product: '尚未接入', motto: '星星还在路上，很快见。', color: '#a35bdb',
-  art: geminiArt, aspect: BUILTIN_ART.gemini.aspect, face: BUILTIN_ART.gemini.face, builtIn: true,
-  card: { id: 'gemini', executor: 'claude', name: 'Gemini' },
-};
+export function linkedCards(team:Team,snapshot:Pick<import('../shared/types').Snapshot,'removedProviders'|'executors'>){
+  return team.members.filter(({card,executor})=>!card.cardHidden && !!executor &&
+    !snapshot.removedProviders?.includes(executor) &&
+    (!executor.startsWith('acp-')||snapshot.executors?.some(entry=>entry.id===executor)));
+}
 
 export interface Team {
   members: TeamMember[];
+  /** Full card library, including disconnected profiles. Never dispatch from this list. */
+  cards: TeamMember[];
   get(id: string | undefined): TeamMember | undefined;
   /** The original identity of a session, including retained history of deleted cards. */
   ofSession(session: Pick<Session, 'provider' | 'memberId'> | undefined): TeamMember;
@@ -61,25 +81,26 @@ const defaultArtwork = buildTeam(BUILTIN_MEMBERS);
 function displayFallback(id?:string):TeamMember {
   return defaultArtwork.find(member=>member.id===id)??buildTeam([{id:id??'unknown',executor:'claude',name:id??'成员'}])[0];
 }
-export function makeTeam(profiles: MemberProfile[], removedProfiles: MemberProfile[] = []): Team {
+export function makeTeam(profiles: MemberProfile[], removedProfiles: MemberProfile[] = [],unlinked:MemberProfile[]=[]): Team {
   const members = buildTeam(profiles);
+  const cards = [...members,...buildTeam(unlinked)];
   const historical = buildTeam(removedProfiles);
-  const get = (id: string | undefined) => id === 'gemini' ? GEMINI_SEAT : members.find(member => member.id === id)??historical.find(member=>member.id===id);
+  const get = (id: string | undefined) => cards.find(member => member.id === id)??historical.find(member=>member.id===id);
   const ofSession: Team['ofSession'] = session => {
     if(!session)return members[0]??displayFallback();
     const member=get(session.memberId??session.provider)??displayFallback(session.memberId??session.provider);
     return member.executor===session.provider?member:{...member,executor:session.provider as PermissionMember,product:PROVIDER_NAMES[session.provider],card:{...member.card,executor:session.provider as PermissionMember}};
   };
-  return { members, get, ofSession, ofRun: (run, sessions) => ofSession(sessions.find(session => session.id === run.sessionId) ?? { provider: run.provider }) };
+  return { members, cards, get, ofSession, ofRun: (run, sessions) => ofSession(sessions.find(session => session.id === run.sessionId) ?? { provider: run.provider }) };
 }
-const TeamContext = createContext<Team>(makeTeam(BUILTIN_MEMBERS));
+const TeamContext = createContext<Team>(makeTeam([]));
 export const TeamProvider = TeamContext.Provider;
 export const useTeam = () => useContext(TeamContext);
 export const memberIdOf = (session: Pick<Session, 'provider' | 'memberId'>) => session.memberId ?? session.provider;
 
 /** Per-member colour classes, generated so uploaded members get the same treatment as the built-ins. */
 export function TeamColors({ team }: { team: Team }) {
-  const css = [...team.members, GEMINI_SEAT].map(member => `.member-${CSS.escape(member.id)}{--m:${member.color}}`).join('\n');
+  const css = team.cards.map(member => `.member-${CSS.escape(member.id)}{--m:${member.color}}`).join('\n');
   return <style>{css}</style>;
 }
 
@@ -126,8 +147,15 @@ export function Avatar({ id, member: given, size = 36, mood, ring = true, classN
   </span>;
 }
 
-/** Full-body artwork on a paper card; the white background multiplies into the card tint. */
-export function Portrait({ id, member: given, className = '' }: { id?: string; member?: TeamMember; className?: string }) {
+// The collectible catalogue has no account, executor, private prompt or desk.
+export type PortraitSource=Pick<TeamMember,'id'|'name'|'art'|'aspect'|'color'> & {
+  card:Pick<MemberProfile,'portrait'|'templateId'|'portraitScale'|'portraitOffset'>;
+};
+export const presetPortraits:PortraitSource[]=(Object.keys(PORTRAITS) as PortraitId[]).map(id=>({
+  id,name:PORTRAITS[id].name,color:PORTRAITS[id].color,art:BUILTIN_ART[id].art,aspect:BUILTIN_ART[id].aspect,card:{templateId:id}
+}));
+
+export function Portrait({ id, member: given, className = '',children }: { id?: string; member?: PortraitSource; className?: string; children?:React.ReactNode }) {
   const team = useTeam();
   const member = given ?? team.get(id) ?? displayFallback(id);
   const { aspect, onLoad } = useImageAspect(member.art, member.aspect);
@@ -135,6 +163,7 @@ export function Portrait({ id, member: given, className = '' }: { id?: string; m
   const adjusted = member.card.portraitScale !== undefined || offset !== undefined;
   const style = { '--portrait-scale': member.card.portraitScale ?? PORTRAIT_SCALE.default, '--portrait-aspect': aspect, '--px': offset?.x ?? 0, '--py': offset?.y ?? 0 } as CSSProperties;
   return <span className={`portrait member-${member.id} ${member.art ? '' : 'empty'} ${member.card.portrait ? 'uploaded' : ''} ${adjusted ? 'adjusted' : ''} ${className}`} style={style} aria-hidden="true">
+    {children}
     {member.art ? <img src={member.art} alt="" draggable={false} onLoad={onLoad} /> : <span className="portrait-initial">{[...member.name.trim()][0] ?? '?'}</span>}
   </span>;
 }

@@ -44,7 +44,8 @@ test('stopping a task kills a resistant grandchild after the direct child has ex
     grandchild=await new Promise<number>((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('child startup timeout')),5000);child.stdout!.once('data',data=>{clearTimeout(timer);resolve(Number(String(data).trim()));});child.once('error',reject);});
     assert.ok(grandchild>0);
     await stopOwned(child,200);
-    assert.throws(()=>process.kill(grandchild!,0),{code:'ESRCH'});
+    const remaining=spawnSync('/bin/ps',['-p',String(grandchild),'-o','stat='],{encoding:'utf8'});
+    assert.ok(remaining.status===1||(remaining.status===0&&remaining.stdout.trim().startsWith('Z')),'grandchild must be exited, even if the OS has not reaped it yet');
   }finally{
     if(grandchild)try{process.kill(grandchild,'SIGKILL');}catch{}
     await rm(root,{recursive:true,force:true});
@@ -92,4 +93,33 @@ test('task work copies preserve original files until apply, then undo restores t
     const backups=await engine.invoke('backup.list') as {id:string}[];
     assert.ok(backups.length);await engine.invoke('backup.preview',{id:backups[0].id});
   }finally{await engine.close();await rm(root,{recursive:true,force:true});}
+});
+
+import {buildDshPatch,DSH_GUARD_SOURCE} from '../src/backend/adapters/dsh';
+
+test('DSH ACP uses native defaults without removed tools config and keeps workspace controls',()=>{
+  const entries: Array<{id?:string,config?:{mode?:string,policy?:string},insert?:{id:string}[]}> = buildDshPatch(DEFAULT_SETTINGS,process.cwd(),false,path.resolve('policy.mjs'));
+  assert.equal(entries.some(e=>e.id==='tools'),false);
+  assert.equal(entries.find(e=>e.id==='sandbox-policy')?.config?.mode,'read-only');
+  assert.equal(entries.find(e=>e.id==='approval')?.config?.policy,'ask');
+  assert.ok(entries.some(e=>e.insert?.some(p=>p.id==='airoom-policy')));
+  assert.ok(catalogEntry('dsh').verifiedVersions.includes('0.3.0-rc.2'));
+});
+
+test('DSH 0.2 schemas and 0.3 registry apply the same deny list',async()=>{
+  const source=await import('data:text/javascript;base64,'+Buffer.from(DSH_GUARD_SOURCE).toString('base64'));
+  for(const method of ['schemas','getAll']){
+    const handlers=new Map<string,Function>();
+    let deny:string[]=[];
+    const agent={ctx:{tools:{restrict:(filter:{deny:string[]})=>{deny=filter.deny;}}}};
+    source.apply({
+      on:(name:string,handler:Function)=>handlers.set(name,handler),
+      tools:{guard:()=>{},[method]:(scope:unknown)=>{
+        assert.equal(scope,agent);
+        return ['read','write','bash','web_fetch'].map(name=>({name}));
+      }}
+    },{commands:'deny',writeMode:false,network:false});
+    handlers.get('agent/created')!({agent});
+    assert.deepEqual(deny,['write','bash','web_fetch']);
+  }
 });

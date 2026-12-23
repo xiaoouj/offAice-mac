@@ -131,6 +131,9 @@ export class AcpAdapter implements Adapter {
         const call = { title: update.title ?? old.title, kind: update.kind ?? old.kind, input: update.rawInput ?? old.input };
         this.toolCalls.set(update.toolCallId, call);
         context.emit('tool', call.title || update.toolCallId || `${this.name} 工具`, update, 'native');
+      } else if (kind === 'usage_update') {
+        const {used,size}=update;
+        if(Number.isFinite(used)&&Number.isFinite(size))context.emit('usage','上下文用量',{used,size},'native');
       } else if (kind === 'plan' && Array.isArray(update.entries)) context.emit('plan', update.entries.map((entry: any) => `${entry.status === 'completed' ? '✓' : entry.status === 'in_progress' ? '…' : '·'} ${entry.content}`).join('\n'), update, 'native');
       else if (kind === 'current_mode_update') context.emit('status', `${this.name} 切换到模式：${update.currentModeId}`, update, 'native');
       return;

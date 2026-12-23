@@ -1,4 +1,21 @@
-import type { AcpExecutor, MemberProfile, Project, Session, Settings } from './types';
+import type { AcpExecutor, MemberProfile, ModelOption, Project, ProviderId, Session, Settings } from './types';
+
+/** Some ACP clients expose both native model options and legacy effort presets.
+ * Reuse a reported scale only when both the ID and label identify the same level. */
+export function modelChoices(provider:ProviderId, options:ModelOption[]=[]):ModelOption[] {
+  if (!provider.startsWith('acp-')) return options;
+  const reported=options.filter(option=>option.id && option.effortSource==='reported' && option.efforts.length);
+  if (!reported.length) return options;
+  return options.map(option=>{
+    if (option.effortSource!=='unreported' || option.efforts.length) return option;
+    for (const base of reported) {
+      const level=base.efforts.find(value=>option.id===base.id+'-'+value &&
+        option.label.toLowerCase()===(base.label+' ('+value+')').toLowerCase());
+      if (level) return {...option,presetFor:base.id,efforts:base.efforts,defaultEffort:level,effortSource:'reported' as const};
+    }
+    return option;
+  });
+}
 
 /** Undefined inherits the next level; null explicitly selects the program's default. */
 export interface ConfigSelection { model?: string | null; effort?: string | null }
@@ -22,10 +39,11 @@ export function normalizeConfigSelection(value: unknown): ConfigSelection {
   return result;
 }
 
-export function requestedConfig(project: Pick<Project, 'memberConfigs' | 'memberConfigRevision'>, member: MemberProfile, settings: Settings, session?: Pick<Session, 'model' | 'effort'>, executor?: AcpExecutor): RequestedRunConfig {
+export function requestedConfig(project: Pick<Project, 'memberConfigs' | 'memberConfigRevision'>, member: MemberProfile, settings: Settings, session?: Pick<Session, 'model' | 'effort' | 'useModelEffort'>, executor?: AcpExecutor): RequestedRunConfig {
   const selection = project.memberConfigs?.[member.id];
   const resolve = (key: 'model' | 'effort'): { value?: string; source: ConfigSource } => {
     if (session?.[key]) return { value: session[key], source: 'session' };
+    if (key === 'effort' && session?.model && session.useModelEffort) return { source: 'default' };
     if (selection && Object.hasOwn(selection, key)) return { value: selection[key] ?? undefined, source: selection[key] === null ? 'default' : 'project' };
     if (member[key]) return { value: member[key], source: 'member' };
     const value = key === 'model' ? (Object.hasOwn(settings.models ?? {}, member.executor) ? settings.models[member.executor] : executor?.model) : settings.efforts?.[member.executor];

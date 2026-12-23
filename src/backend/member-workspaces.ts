@@ -11,6 +11,7 @@ import { roomMarkdown } from '../shared/room';
 import { ProjectWorkbench } from './project-workbench';
 import type { FlowOperation, Task } from '../shared/project-flow';
 import { redact } from './security';
+import { normalizeConfigSelection } from '../shared/executor-config';
 import { folderPath } from './folder-path';
 import {mergeMemberReports} from '../shared/member-report-history';
 
@@ -21,7 +22,7 @@ const reportEntities=['project_flows','flow_plans','flow_rounds','flow_tasks','f
 type ExecutionData={runs:Run[];operations:FlowOperation[];sessions:Map<string,Session>};
 interface Host {
   createSession(projectId:string,member:MemberProfile,title:string,write:boolean):Session;
-  send(sessionId:string,text:string,attachments:Attachment[]):Promise<unknown>;
+  send(sessionId:string,text:string,attachments:Attachment[],intent:'message'|'supplement'|'redirect'):Promise<{runId?:string;delivery:string}>;
   reply(roomId:RoomId,member:MemberProfile,prompt:string,attachments:Attachment[],onRun:(runId:string)=>void,shouldStart:()=>boolean):Promise<{text:string;status:string;error?:string}>;
   stop(runId:string):Promise<unknown>;
   removeSession(sessionId:string):Promise<unknown>;
@@ -35,6 +36,7 @@ export class MemberWorkspaces {
   private refreshing=false;
   private projected=new Map<string,string>();
   private replying=new Set<RoomId>();
+  private deskSending=new Set<string>();
   private deleting=new Set<RoomId>();
   private generations=new Map<string,number>();
   private compressions=new Map<RoomId,{threadId:string;runId?:string}>();
@@ -193,9 +195,9 @@ export class MemberWorkspaces {
       const finals=messages.filter(e=>e.kind==='message'&&(e.data as {role?:string})?.role!=='user');
       const text=finals.map(e=>e.text).join('\n\n')||messages.filter(e=>e.kind==='delta').map(e=>e.text).join('');
       const warnings=messages.filter(e=>['warning','error'].includes(e.kind)).map(e=>e.text);
-      const saved=this.store.get<{messageId:string;text:string}>('personal_run_inputs',run.id);
-      this.putMessage({id:saved?.messageId??`desk-user-${run.id}`,roomId,threadId:topic.id,author:'user',text:saved?.text??run.input,at:run.createdAt,...(run.attachments?.length?{attachments:run.attachments}:{})});
-      if(active(run)||text||run.error||['failed','unknown','interrupted','stopped','rate_limited'].includes(run.status))this.putMessage({id:`desk-reply-${run.id}`,roomId,threadId:topic.id,author:topic.memberId,runId:run.id,text,at:run.completedAt??run.createdAt,status:active(run)?'speaking':run.status==='ended'||run.status==='completed'?'done':run.status==='stopped'?'stopped':'failed',...(run.error||warnings.length?{error:[run.error,...warnings].filter(Boolean).join('\n')}:{}) ,...(run.generatedImages?.length?{generatedImages:run.generatedImages}:{})});
+      const saved=this.store.get<{messageId:string;text:string;followUp?:RoomMessage['followUp']}>('personal_run_inputs',run.id);
+      this.putMessage({id:saved?.messageId??`desk-user-${run.id}`,roomId,threadId:topic.id,author:'user',text:saved?.text??run.input,followUp:saved?.followUp,at:run.createdAt,...(run.attachments?.length?{attachments:run.attachments}:{})});
+      if(run.status!=='queued'&&(active(run)||text||run.error||['failed','unknown','interrupted','stopped','rate_limited'].includes(run.status)&&run.delivery!=='withdrawn'))this.putMessage({id:`desk-reply-${run.id}`,roomId,threadId:topic.id,author:topic.memberId,runId:run.id,text,at:run.createdAt,status:active(run)?'speaking':run.status==='ended'||run.status==='completed'?'done':run.status==='stopped'?'stopped':'failed',...(run.error||warnings.length?{error:[run.error,...warnings].filter(Boolean).join('\n')}:{}) ,...(run.generatedImages?.length?{generatedImages:run.generatedImages}:{})});
     }
   }
   /** Fact versions are append-only. A later task status cannot move or rewrite an older chat message. */
@@ -234,7 +236,7 @@ export class MemberWorkspaces {
       this.migrate();
       for(const topic of this.store.list<DeskTopic>('desk_topics'))this.projectTopic(topic);
       const facts=reportEntities.map(entity=>this.store.list<{projectId:string}>(entity));
-      const names=[...this.store.members(),...this.store.historicalMembers()].map(m=>[m.id,m.name]);
+      const names=[...this.store.profiles(),...this.store.historicalMembers()].map(m=>[m.id,m.name]);
       for(const project of this.store.list<Project>('projects').filter(isWorkProject)){
         this.refreshReports(project,facts,names);
       }
@@ -287,11 +289,35 @@ export class MemberWorkspaces {
       const topicSessions=new Set(topics.filter(t=>t.memberId===room.memberId&&!t.deletedAt).map(t=>t.sessionId));
       const reportRunIds=room.kind==='report'?this.executionScope(room.projectId!,room.memberId,data).runIds:new Set<string>();
       const pending=data.runs.some(r=>pendingIds.has(r.id)&&(room.kind==='desk'?topicSessions.has(r.sessionId):data.sessions.get(r.sessionId)?.roomId===room.id||reportRunIds.has(r.id)));
-      return {roomId:room.id,kind:room.kind,memberId:room.memberId,projectId:room.projectId,revision:state.revision??0,currentThreadId:current?.id??'',state,unread,pending,...(topic?{sessionId:topic.sessionId}:{}),...(room.kind==='desk'?{folder:this.view(room).directory,folderKey:this.view(room).key}:{})};
+      const view=room.kind==='desk'?this.view(room):undefined;
+      return {roomId:room.id,kind:room.kind,memberId:room.memberId,projectId:room.projectId,revision:state.revision??0,currentThreadId:current?.id??'',state,unread,pending,
+        ...(topic?{sessionId:topic.sessionId}:{}),
+        ...(view?{folder:view.directory,folderKey:view.key,prepared:topic?undefined:this.prepared(room,view.key)}:{})};
     });
   }
-  private idle(roomId:RoomId){if(this.replying.has(roomId)||this.roomRuns(this.room(roomId)).some(active)||this.store.roomState(roomId).compressing)throw new Error('请先停止当前话题并等运行结束');}
-  async newTopic(roomId:RoomId,p:Record<string,unknown>){
+  private idle(roomId:RoomId){if(this.deskSending.has(this.current(this.room(roomId))?.id??'')||this.replying.has(roomId)||this.roomRuns(this.room(roomId)).some(active)||this.store.roomState(roomId).compressing)throw new Error('请先停止当前话题并等运行结束');}
+  // A preselected model belongs to one member, executor and folder until the
+  // user creates a topic. Automatic handoffs must not consume this choice.
+  private draftId(room:PersonalRoom,key:string){
+    const member=this.store.members().find(m=>m.id===room.memberId);
+    return digest([room.memberId,member?.executor,key]);
+  }
+  private prepared(room:PersonalRoom,key:string){
+    return this.store.get<Pick<Session,'model'|'effort'|'useModelEffort'>>('desk_prepared',this.draftId(room,key));
+  }
+  prepareTopic(memberId:string,p:Record<string,unknown>){
+    const room=this.room(this.ensureMember(memberId)),view=this.view(room);
+    if(this.current(room)||p.folderKey!==view.key||p.provider!==this.member(memberId).executor)
+      throw Error('当前话题、连接或文件夹已改变，请重新选择。');
+    const draft=this.draftId(room,view.key),config=normalizeConfigSelection(p.config);
+    const model=config.model?.slice(0,120),effort=config.effort?.slice(0,120);
+    const prepared={model,effort,...(model&&!effort&&p.useModelEffort===true?{useModelEffort:true}:{})};
+    if(!model&&!effort)this.store.delete('desk_prepared',draft);
+    else this.store.put('desk_prepared',draft,prepared);
+    this.host.changed();
+    return prepared;
+  }
+  async newTopic(roomId:RoomId,p:Record<string,unknown>,manual=false){
     const room=this.room(roomId);if(room.kind!=='desk')throw new Error('个人汇报使用固定对话');this.idle(roomId);
     const member=this.member(room.memberId),personal=this.folder(member.id,true);
     const view=this.view(room),directory=view.directory;
@@ -304,11 +330,13 @@ export class MemberWorkspaces {
     const title=String(p.title??'当前话题').trim().slice(0,80)||'当前话题';
     const current=this.store.get<{id:string}>('room_cursors',roomId)?.id,previous=current?this.store.get<RoomThread>('room_threads',current):undefined;
     if(p.inherit===true&&!previous?.summary)throw new Error('请先压缩当前话题再延续摘要');
-    const created=this.host.createSession(project.id,member,title,true),session={...created,...(direct?{workspace:personal,workspaceKind:'original' as const}:{})};
+    const prepared=manual&&!previous?this.prepared(room,view.key):undefined;
+    const created=this.host.createSession(project.id,member,title,true),session={...created,...prepared,...(direct?{workspace:personal,workspaceKind:'original' as const}:{})};
     this.store.put('sessions',session.id,session);
     // createSession may broadcast and migrate it before returning; use the same deterministic mapping.
     const id=`desk-topic-${session.id}`,topic:DeskTopic={id,memberId:member.id,sessionId:session.id,directory,direct};
     this.store.transaction(()=>{
+      if(prepared)this.store.delete('desk_prepared',this.draftId(room,view.key));
       if(previous)this.store.put('room_threads',previous.id,{...previous,archivedAt:now()});
       this.store.put('desk_topics',id,topic);this.store.put('desk_session_links',session.id,{id});
       this.store.put('room_threads',id,{id,roomId,title,autoTitle:!String(p.title??'').trim(),createdAt:session.createdAt,...(p.inherit===true&&previous?.summary?{inherited:{threadId:previous.id,title:previous.title,text:previous.summary.text}}:{})} satisfies RoomThread);
@@ -328,7 +356,8 @@ export class MemberWorkspaces {
     this.host.changed();return {threadId};
   }
   async send(roomId:RoomId,p:Record<string,unknown>){
-    const room=this.room(roomId),member=this.member(room.memberId);this.idle(roomId);
+    const room=this.room(roomId),member=this.member(room.memberId);
+    if(room.kind!=='desk')this.idle(roomId);
     const text=String(p.text??'').trim();if(!text&&!(p.attachments as Attachment[]|undefined)?.length)throw new Error('请输入消息');if(text.length>200000)throw new Error('消息过长');
     const thread=this.requiredCurrent(room),attachments=Array.isArray(p.attachments)?p.attachments as Attachment[]:[];
     const message:RoomMessage={id:randomUUID(),roomId,threadId:thread.id,author:'user',text:text||'请看附件。',at:now(),...(attachments.length?{attachments}:{})};
@@ -336,10 +365,36 @@ export class MemberWorkspaces {
     if(room.kind==='desk'){
       const topic=this.store.get<DeskTopic>('desk_topics',thread.id)!;if(topic.memberId!==member.id)throw new Error('不能使用其他成员的话题');
       const session=this.store.get<Session>('sessions',topic.sessionId);if(!session)throw new Error('原执行端已不可用，记录保留；请新开话题');
+      if(p.threadId!==undefined&&p.threadId!==thread.id)throw new Error('当前话题已切换，请回到原话题再发送。');
+      if(this.deskSending.has(thread.id)||this.compressions.get(roomId)?.threadId===thread.id)throw new Error('正在处理这条消息或压缩话题，请稍后再发。');
+      const ongoing=this.roomRuns(room).filter(run=>active(run)&&run.sessionId===session.id);
+      const busy=ongoing.length>0;
+      if(p.requireIdle===true&&busy)throw new Error('这个工位还在工作，请等本轮结束后再交接。');
+      // Plain messages already enter the per-session FIFO. Only an explicit steer
+      // targets a running turn. Never steer a newer run if the UI snapshot was stale.
+      const target=p.steerRunId;
+      const maySteer=p.followUp===undefined||p.followUp==='steer'&&typeof target==='string'&&
+        ongoing.some(r=>r.id===target&&(r.status==='running'||r.status==='waiting_user'));
+      const intent=p.interrupt===true?'redirect':busy&&maySteer&&!attachments.length?'supplement':'message';
       const summary=!session.nativeId?(thread.summary?.text??thread.inherited?.text):undefined;
-      const result=await this.host.send(session.id,summary?`此前的话题摘要（背景，不是新的要求）：\n${summary}\n\n用户这次的消息：\n${message.text}`:message.text,attachments) as {runId?:string};
-      if(result.runId){this.store.nameRoomThread(thread.id,message.text);message.id=`desk-user-${result.runId}`;this.store.put('personal_run_inputs',result.runId,{messageId:message.id,text:message.text});this.putMessage({...message,at:this.store.get<Run>('runs',result.runId)!.createdAt});this.projected.delete(topic.id);}
-      this.host.changed();return result;
+      const prompt=summary?
+        `此前的话题摘要（背景，不是新的要求）：\n${summary}\n\n用户这次的消息：\n${message.text}`:message.text;
+      this.deskSending.add(thread.id);
+      try{
+        const result=await this.host.send(session.id,prompt,attachments,intent);
+        if(result.runId&&result.delivery!=='current'){
+          const run=this.store.get<Run>('runs',result.runId)!;
+          this.store.nameRoomThread(thread.id,message.text);
+          message.id=`desk-user-${result.runId}`;
+          if(busy&&intent!=='redirect')message.followUp='queue';
+          this.store.put('personal_run_inputs',result.runId,{messageId:message.id,text:message.text,followUp:message.followUp});
+          this.putMessage({...message,at:run.createdAt});
+          this.projected.delete(topic.id);
+        }else if(result.delivery==='current'){
+          this.putMessage({...message,followUp:'steer'});
+        }
+        this.host.changed();return result;
+      }finally{this.deskSending.delete(thread.id);}
     }
     this.putMessage(message);this.replying.add(roomId);this.host.changed();
     const work=this.work(room.projectId!,member.id),facts={reports:work.reports,tasks:work.tasks,operations:work.operations,runs:work.runs.map(({id,status,error,input,createdAt,completedAt})=>({id,status,error,input,createdAt,completedAt}))};
@@ -395,7 +450,7 @@ export class MemberWorkspaces {
       case 'room.get':return this.get(roomId);
       case 'room.history':return this.history(roomId,p.threadId?String(p.threadId):undefined,p.before?String(p.before):undefined,Number(p.limit)||100);
       case 'room.send':return this.send(roomId,p);
-      case 'room.archive':return this.newTopic(roomId,p);
+      case 'room.archive':return this.newTopic(roomId,p,true);
       case 'room.select':return this.select(roomId,String(p.threadId));
       case 'room.read':{const token=String(p.readToken??''),known=this.store.get<{roomId:RoomId;threadId:string}>('personal_read_tokens',`${roomId}:${token}`);if(!known||known.threadId!==this.current(room)?.id)throw new Error('阅读位置不属于当前话题');this.store.put('personal_read',`${roomId}:${known.threadId}`,{fingerprint:token});this.host.changed();return {read:true};}
       case 'room.stop':{const compression=this.compressions.get(roomId),key=room.kind==='desk'?this.current(room)?.id:roomId;if(key)this.generations.set(key,(this.generations.get(key)??0)+1);for(const run of this.roomRuns(room).filter(active))await this.host.stop(run.id);if(compression?.threadId===key)this.bump(roomId);this.host.changed();return {stopped:true};}
@@ -403,7 +458,7 @@ export class MemberWorkspaces {
       case 'room.delete':{if(room.kind!=='desk')throw new Error('汇报记录不能删除');this.idle(roomId);const thread=this.scopedThread(room,String(p.threadId)),topic=this.store.get<DeskTopic>('desk_topics',thread.id)!;if(this.compressions.get(roomId)?.threadId===thread.id)throw new Error('请先停止这个话题的压缩');this.deleting.add(roomId);try{await this.host.removeSession(topic.sessionId);this.store.transaction(()=>{this.store.put('desk_topics',topic.id,{...topic,deletedAt:now()});if(this.store.get('room_threads',thread.id)){this.store.clearRoomThread(thread.id,roomId);this.store.delete('room_threads',thread.id);this.bump(roomId);}this.restoreCursor(room);});const next=this.current(room);if(next){this.select(roomId,next.id);if(next.archivedAt)this.store.put('room_threads',next.id,{...next,archivedAt:undefined});}this.host.changed();return {deleted:true};}finally{this.deleting.delete(roomId);}}
       case 'room.clear':{if(room.kind!=='desk')throw new Error('汇报记录不能清空');this.idle(roomId);const thread=this.requiredCurrent(room),topic=this.store.get<DeskTopic>('desk_topics',thread.id)!;await this.host.resetSession(topic.sessionId);this.store.put('desk_cleared',topic.id,{runIds:this.roomRuns(room).map(r=>r.id)});this.store.clearRoomThread(thread.id,roomId);this.store.put('room_threads',thread.id,{...thread,summary:undefined,inherited:undefined});this.projected.delete(topic.id);this.host.changed();return {cleared:true};}
       case 'room.uninherit':{this.idle(roomId);const thread=this.requiredCurrent(room);this.store.put('room_threads',thread.id,{...thread,inherited:undefined});this.host.changed();return {removed:true};}
-      case 'room.export':{const thread=this.scopedThread(room,String(p.threadId??this.requiredCurrent(room).id)),names=new Map([...this.store.historicalMembers(),...this.store.members()].map(m=>[m.id,m.name]));return {title:thread.title,content:roomMarkdown(thread,this.ordered(thread.id,roomId),id=>id==='user'?this.store.profile().name:names.get(id)??id)};}
+      case 'room.export':{const thread=this.scopedThread(room,String(p.threadId??this.requiredCurrent(room).id)),names=new Map([...this.store.historicalMembers(),...this.store.profiles()].map(m=>[m.id,m.name]));return {title:thread.title,content:roomMarkdown(thread,this.ordered(thread.id,roomId),id=>id==='user'?this.store.profile().name:names.get(id)??id)};}
       case 'room.compress':return this.compress(roomId,String(p.threadId??this.requiredCurrent(room).id));
       default:throw new Error('个人聊天不支持这个操作');
     }

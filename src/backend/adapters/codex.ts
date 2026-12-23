@@ -139,6 +139,7 @@ async function connectSubscription(command: ReturnType<typeof resolveCli>, sourc
 }
 
 export class CodexAdapter implements Adapter {
+  constructor(private gateway?:{endpoint:string;ticket:string}){}
   readonly supportsRuntimeReuse = true;
   private stamp?: string;
   private reusable = false;
@@ -242,6 +243,24 @@ export class CodexAdapter implements Adapter {
     return info;
   }
 
+  private async connectGateway(command:ReturnType<typeof resolveCli>,env:NodeJS.ProcessEnv,ctx:AdapterContext){
+    const {endpoint,ticket}=this.gateway!;
+    const config=['model_provider="airoom"','model_providers.airoom.name="AIROOM"',
+      'model_providers.airoom.base_url='+JSON.stringify(endpoint),
+      'model_providers.airoom.wire_api="responses"','model_providers.airoom.env_key="AIROOM_TICKET"',
+      'model_providers.airoom.request_max_retries=0','model_providers.airoom.stream_max_retries=0',
+      'model_providers.airoom.supports_websockets=false','approvals_reviewer="user"',
+      'features.multi_agent=false','features.image_generation=false','web_search="disabled"','analytics.enabled=false'];
+    const child=spawnCli(command,['app-server',...config.flatMap(v=>['-c',v])],{
+      cwd:ctx.cwd,env:{...ownedEnvironment(env),AIROOM_TICKET:ticket},stdio:['pipe','pipe','pipe']});
+    this.child=child;ctx.registerProcess(child);child.stderr?.resume();
+    const rpc=this.rpc=new JsonLineRpc(child,false,32*1024*1024);
+    await initialize(rpc);
+    const configResult=await rpc.request('config/read',{includeLayers:false});
+    const active=object(object(configResult).config);
+    if(active.model_provider!=='airoom'||object(object(active.model_providers).airoom).base_url!==endpoint)throw Error('Codex API 中转配置未生效，未发送任务。');
+    return {child,rpc,isolated:true,windowsSandbox:await ensureWindowsSandbox(rpc)};
+  }
   async start(context: AdapterContext, text: string): Promise<AdapterResult> {
     if (this.context) throw new Error('这个 Codex 适配器已有活动任务。');
     const stamp = this.runtimeFingerprint(context), reuse = context.roomRuntime && this.canReuse() && this.stamp === stamp;
@@ -262,7 +281,7 @@ export class CodexAdapter implements Adapter {
       if (roomFiles) Object.assign(policy, { approvalPolicy: 'untrusted', sandbox: 'read-only', declineCommands: true });
       if (!reuse) await this.closeTransport();
       if (!reuse) {this.retiredTurns.clear();this.freshThreads=0;}
-      const connected = reuse ? {
+      const connected = this.gateway ? await this.connectGateway(command,env,context) : reuse ? {
         child: this.child!, rpc: this.rpc!, isolated: true,
         windowsSandbox: policy.sandbox !== 'danger-full-access' ? await ensureWindowsSandbox(this.rpc!) : undefined,
       } : await connectSubscription(command, env, context.cwd, (child, rpc) => { this.child = child; this.rpc = rpc; context.registerProcess(child); }, () => this.stopping, context.session.nativeId ? context.session.nativeHome : undefined,undefined,policy.sandbox!=='danger-full-access');
@@ -277,7 +296,7 @@ export class CodexAdapter implements Adapter {
       this.rpc.onRequest = message => this.serverRequest(message);
       this.rpc.onNotification = (method, params) => this.notification(method, params);
       if (this.stopping) return { stopped: true };
-      context.emit('status', `已确认 ChatGPT 订阅认证${connected.isolated ? '，使用 AIROOM 独立官方登录目录' : ''}。`, { auth: 'subscription', modelProvider: 'openai', isolatedAuthDirectory: connected.isolated }, 'derived');
+      if(!this.gateway)context.emit('status', `已确认 ChatGPT 订阅认证${connected.isolated ? '，使用 AIROOM 独立官方登录目录' : ''}。`, { auth: 'subscription', modelProvider: 'openai', isolatedAuthDirectory: connected.isolated }, 'derived');
       if (this.stopping) return { stopped: true };
       if(connected.windowsSandbox&&!connected.windowsSandbox.ready){policy.approvalPolicy='untrusted';context.emit('warning',connected.windowsSandbox.detail||'Windows 沙箱尚未确认，命令使用原生审批',undefined,'derived');}
       else if(connected.windowsSandbox)context.emit('status','Codex 使用免管理员 Windows 沙箱；限制命令写入，不隔离读取。禁网时关闭命令与网页工具。',connected.windowsSandbox,'derived');
@@ -285,7 +304,7 @@ export class CodexAdapter implements Adapter {
       this.declineCommands = policy.declineCommands;
       const parameters: Record<string, unknown> = {
         // Values follow `codex app-server generate-json-schema` (AskForApproval, SandboxMode are kebab-case).
-        cwd: context.cwd, modelProvider: 'openai', approvalPolicy: policy.approvalPolicy, sandbox: policy.sandbox, developerInstructions: `${CODEX_DEVELOPER_INSTRUCTIONS}\n\n${latestPersona(context.persona)}`,
+        cwd: context.cwd, modelProvider: this.gateway?'airoom':'openai', approvalPolicy: policy.approvalPolicy, sandbox: policy.sandbox, developerInstructions: `${CODEX_DEVELOPER_INSTRUCTIONS}\n\n${latestPersona(context.persona)}`,
       };
       const inRoom = context.run.projectId==='lounge' || Boolean(context.session.purpose?.startsWith('room-')) || context.roomRuntime;
       const toolConfig={...codexToolConfig(context.settings.permissions.codex),...(inRoom?{'features.image_generation':context.run.imageGeneration===true&&context.settings.permissions.codex.network}:{} ),...(plainRoomSpeech(context)?{'features.shell_tool':false,'features.unified_exec':false,'features.multi_agent':false,'features.apps':false,'features.browser_use':false,'features.in_app_browser':false,web_search:'disabled'}:{}),...(roomFiles?{'features.shell_tool':true}:{})};
@@ -293,7 +312,7 @@ export class CodexAdapter implements Adapter {
       // Each image request gets its own native turn/context. Large image history is not replayed or persisted.
       // Validate choices against this running CLI's catalogue when it reports one.
       const selectedModel=context.settings.models.codex,selectedEffort=context.settings.efforts.codex;
-      if(selectedModel||selectedEffort){
+      if(!this.gateway&&(selectedModel||selectedEffort)){
         let options:ModelOption[]=this.modelOptions??[];
         if(!options.length)try{options=codexModelOptions(await this.rpc.request('model/list',{},10000));if(options.length)this.modelOptions=options;}catch{context.emit('warning','本次模型目录未能读取，配置是否接受以原生会话返回为准。',undefined,'derived');}
         const choice=selectedModel?options.find(option=>option.id===selectedModel):options.find(option=>option.isDefault);
@@ -309,7 +328,7 @@ export class CodexAdapter implements Adapter {
       const result = loadedThread && loadedThread === nativeId ? { thread: { id: loadedThread, modelProvider: 'openai' } }
         : await this.rpc.request(resuming ? 'thread/resume' : 'thread/start', parameters, 30000);
       if(!resuming)this.freshThreads++;
-      if (result.thread?.modelProvider && result.thread.modelProvider !== 'openai') throw new Error('Codex 会话提供方不是 OpenAI；未发送任务。');
+      if (result.thread?.modelProvider && result.thread.modelProvider !== (this.gateway?'airoom':'openai')) throw new Error('Codex 会话提供方不是 OpenAI；未发送任务。');
       if (typeof result.thread?.id !== 'string') throw new Error('Codex 未返回有效的原生会话 ID。');
       this.threadId = result.thread.id;
       context.persistNativeSession(this.threadId!, connected.isolated ? 'airoom' : 'shared');
@@ -391,7 +410,7 @@ export class CodexAdapter implements Adapter {
   }
 
   private notification(method: string, params: any): void {
-    if (method === 'account/updated' && params.authMode !== 'chatgpt') {
+    if (!this.gateway && method === 'account/updated' && params.authMode !== 'chatgpt') {
       this.reusable = false;
       if (this.context && !this.finished) { this.context.emit('error', 'Codex 认证路径发生变化，正在停止订阅任务。', { authMode: params.authMode }); void this.stop(); }
       else void this.closeTransport().catch(() => {});
@@ -412,7 +431,7 @@ export class CodexAdapter implements Adapter {
     }
     if (turnId && turnId !== this.turnId) return;
     if (!this.delivered && (method.startsWith('turn/') || method.startsWith('item/'))) return;
-    if (method === 'turn/started') { if (params.turn?.id !== this.turnId) return; this.confirmed = true; context.markDelivery('confirmed', this.turnId); }
+    if (method === 'turn/started') { if (params.turn?.id !== this.turnId) return; this.confirmed = true; context.markDelivery('confirmed', this.turnId); context.progress?.(); }
     else if (method === 'turn/completed') this.completeTurn(params.turn);
     else if (method === 'item/agentMessage/delta') {
       const key = params.itemId ?? '';
@@ -425,6 +444,7 @@ export class CodexAdapter implements Adapter {
     else if (method === 'item/commandExecution/outputDelta') context.emit('output', params.delta ?? '', params);
     else if (method === 'item/started' || method === 'item/completed') {
       const item = object(params.item);
+      if (method === 'item/started' && item.type === 'reasoning') context.progress?.();
       if (item.type === 'contextCompaction') context.invalidateNativeContext?.();
       if(method==='item/completed'&&item.id){if(this.completedItems.has(item.id))return;this.completedItems.add(item.id);}
       if(item.type==='imageGeneration'){
@@ -459,7 +479,12 @@ export class CodexAdapter implements Adapter {
       } else if (item.type === 'plan' && method === 'item/completed') context.emit('plan', item.text ?? '', item);
       else if (item.type && !['userMessage', 'reasoning', 'agentMessage'].includes(item.type)) context.emit('tool', `${method === 'item/started' ? '开始' : '结束'}：${item.command ?? item.tool ?? item.type}`, {...item,airoomPhase:method==='item/started'?'started':'completed'});
     } else if (method === 'thread/tokenUsage/updated' || method === 'account/rateLimits/updated') { this.usage = params; context.emit('usage', '实际用量已更新。', params); }
-    else if (method === 'error') context.emit('error', params.error?.message ?? describe(params), params);
+    else if (method === 'error') {
+      // The native CLI owns this retry. A transport retry is not content, completion,
+      // or permission to replay turn/start; keep the inactivity timer bounded.
+      if (params.willRetry === true) context.emit('warning', `Codex 请求暂时中断，官方程序正在重连。若反复出现，请检查“设置与连接 → 网络”的 TUN 或显式代理。原始提示：${params.error?.message ?? '连接未完成'}`, params);
+      else context.emit('error', params.error?.message ?? describe(params), params);
+    }
     else if (method === 'warning' || method === 'configWarning') context.emit('warning', params.message ?? params.summary ?? describe(params), params);
   }
 

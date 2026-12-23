@@ -1,5 +1,7 @@
+import {RemoveConnection} from './remove-connection';
 import { connectionLabel } from '../shared/executor-connection';
 import {ProviderLogin} from './provider-login';
+import {FollowUpChoice} from './follow-up';
 import { ModelPicker } from './model-picker';
 export { ModelPicker } from './model-picker';
 import { PermissionSettings } from './permission-settings';
@@ -19,14 +21,16 @@ import { Modal } from './modals';
 import { AcpConnection } from './executors';
 import { NOTIFY_KEY, notificationsEnabled } from './interactions';
 import { PROVIDERS, dateTime, providerSummary, runnable, useTicker, type Invoke, type Notify, versionText } from './ui';
+import {Migration} from './migration';
 import { BackupSettings } from './backup';
 import { RunningVersionCard } from './version';
 import { roomBackdropEnabled, setRoomBackdropEnabled } from './room-backdrop';
+import { replyIdleSeconds } from '../shared/reply-timeout';
 
 export type Installs = Partial<Record<ProviderId, { version: string; startedAt: number }>>;
 export type ThemeChoice = 'system' | 'light' | 'dark';
 
-export type SettingsTab = 'members' | 'connections' | 'profile' | 'permissions' | 'network' | 'workspace';
+export type SettingsTab = 'members' | 'connections' | 'profile' | 'permissions' | 'network' | 'workspace' | 'migrate';
 export function SettingsModal({ snapshot, invoke, onClose, notify, installs, onInstall, theme, onTheme, initialTab = 'members', initialEditing, initialFocus }: {
   snapshot: Snapshot; invoke: Invoke; onClose: () => void; notify: Notify;
   installs: Installs; onInstall: (provider: ProviderId, version: string | null) => void;
@@ -47,13 +51,13 @@ export function SettingsModal({ snapshot, invoke, onClose, notify, installs, onI
   const [cardActions, setCardActions] = useState<HTMLDivElement | null>(null);
   const [settings, setSettings] = useState<Settings>(() => ({ ...snapshot.settings, paths: { ...snapshot.settings.paths }, models: { ...Object.fromEntries((snapshot.executors ?? []).filter(executor => executor.model).map(executor => [executor.id, executor.model!])), ...snapshot.settings.models }, efforts: { ...snapshot.settings.efforts }, permissions: normalizePermissions(snapshot.settings.permissions) }));
   useEffect(() => {
-    const ids = new Set(snapshot.members?.map(member => member.id));
+    const ids = new Set([...snapshot.members,...(snapshot.unlinkedMembers??[])].map(member => member.id));
     setSettings(previous => {
       const values = previous.memberPermissions;
       if (!values || Object.keys(values).every(id => ids.has(id))) return previous;
       return { ...previous, memberPermissions: Object.fromEntries(Object.entries(values).filter(([id]) => ids.has(id))) };
     });
-  }, [snapshot.members]);
+  }, [snapshot.members,snapshot.unlinkedMembers]);
   // Requests that point at a program (its id, or the download catalog) belong to 连接与版本.
   const [tab, setTab] = useState<SettingsTab>(initialTab === 'members' && initialFocus && !initialEditing ? 'connections' : initialTab);
   const [newExecutor,setNewExecutor]=useState<PermissionMember>();
@@ -100,15 +104,6 @@ export function SettingsModal({ snapshot, invoke, onClose, notify, installs, onI
       setManualProvider(provider);
     } catch {}
   }
-  async function removeProvider(provider: ProviderId) {
-    if (!window.confirm(`删除「${PROVIDER_NAMES[provider]}」的连接？聊天记录、登录资料和已下载程序会保留，可以从清单或手动配置重新添加。`)) return;
-    setChecking(provider);
-    try {
-      await invoke('executor.delete',{id:provider},'执行端连接已删除。');
-      setSettings(previous=>({...previous,paths:{...previous.paths,[provider]:undefined}}));
-      if (manualProvider===provider) setManualProvider(undefined);
-    } catch {} finally { setChecking(null); }
-  }
   async function exportDiagnostics() {
     try {
       const result = await invoke<{ path?: string } | string>('diagnostics.export');
@@ -116,15 +111,18 @@ export function SettingsModal({ snapshot, invoke, onClose, notify, installs, onI
       notify(path ? `诊断记录已导出：${path}` : '诊断记录已导出。');
     } catch {}
   }
-  const tabs = [['members', '团队成员', <Users size={15} />], ['connections', '连接与版本', <Cable size={15} />], ['profile', '个人资料', <UserRound size={15} />], ['permissions', '权限', <ShieldCheck size={15} />], ['network', '网络', <Globe2 size={15} />], ['workspace', '工作台', <Folder size={15} />]] as const;
+  const tabs = [['members', '团队成员', <Users size={15} />], ['connections', '连接与版本', <Cable size={15} />], ['profile', '个人资料', <UserRound size={15} />], ['permissions', '权限', <ShieldCheck size={15} />], ['network', '网络', <Globe2 size={15} />], ['workspace', '工作台', <Folder size={15} />], ['migrate','一键迁移',<Download size={15}/>]] as const;
   return <Modal title="设置与成员连接" subtitle="团队成员的人物卡、连接和版本，以及你自己的资料。" onClose={backupBusy?()=>{}:onClose} className="settings-modal">
     <div className="settings-layout">
       <nav className="settings-nav" aria-label="设置分类">
         {tabs.map(([id, label, icon]) => <button disabled={backupBusy} className={tab === id ? 'selected' : ''} key={id} onClick={() => { setTab(id); setEditing(null); }}>{icon}{label}</button>)}
+        <button type="button" disabled={backupBusy} onClick={()=>{onClose();requestAnimationFrame(()=>window.dispatchEvent(new CustomEvent('r1-open-prism')));}}><Palette size={15}/>PRISM 外观与动效</button>
+        <button type="button" disabled={backupBusy} onClick={()=>{onClose();requestAnimationFrame(()=>window.dispatchEvent(new Event('r1-usage')));}}><Palette size={15}/>PRISM 用量</button>
         <div className="settings-nav-team" aria-hidden="true">{team.members.slice(0, 4).map(member => <Avatar key={member.id} member={member} size={30} />)}</div>
-        <div className="settings-nav-note"><ShieldCheck size={16} /><span>登录由官方程序完成，工作台不复制订阅令牌。</span></div>
+        <div className="settings-nav-note"><ShieldCheck size={16} /><span>仅在你选择迁移时导入本机可用登录。</span></div>
       </nav>
       <div className="settings-content">
+        {tab==='migrate'&&<Migration invoke={invoke} lock={setBackupBusy} updated={()=>{void invoke<Snapshot>('snapshot',{}).then(s=>setSettings(s.settings)).catch(()=>{});}}/>}
         {tab === 'members' && editing && <CardEditor key={editing} snapshot={snapshot} memberId={editing} invoke={invoke} notify={notify} onBack={() => setEditing(null)} onCancel={() => { setEditing(null); setTab(editOrigin); }} actionContainer={cardActions} initialExecutor={newExecutor} />}
         {tab === 'members' && !editing && <>
           <div className="settings-section-heading"><h3>团队成员</h3></div>
@@ -144,7 +142,8 @@ export function SettingsModal({ snapshot, invoke, onClose, notify, installs, onI
                 {p?<Avatar member={p} size={42} mood={runnable(info) ? 'resting' : info ? 'offline' : 'away'} />:<Cable size={24}/>}
                 <div><strong>{PROVIDER_NAMES[provider]} <small>{team.members.filter(member => member.executor === provider).map(member => member.name).join('、')}</small></strong><span className={runnable(info) ? 'ready-text' : ''}>{providerSummary(info)}{info?.version ? ` · ${versionText(info)}` : ''}</span></div>
                 <button className="button small quiet" disabled={Boolean(checking) || !snapshot.backendReady} onClick={() => void probe(provider)}>{checking === provider || checking === 'all' ? <LoaderCircle size={13} className="spin" /> : <RefreshCw size={13} />}检查</button>
-                {provider!=='deepseek'&&<button className="button small quiet danger" aria-label={`${PROVIDER_NAMES[provider]} 删除连接`} disabled={Boolean(checking)||!snapshot.backendReady||team.members.some(member=>member.executor===provider)} title={team.members.some(member=>member.executor===provider)?'先让使用它的人物改用其他执行端，或删除对应人物卡':undefined} onClick={()=>void removeProvider(provider)}><Trash2 size={12}/>删除连接</button>}
+                {provider!=='deepseek'&&<RemoveConnection id={provider} snapshot={snapshot} invoke={invoke} setSettings={setSettings} disabled={!!checking}
+                  onDeleted={()=>{if(manualProvider===provider)setManualProvider(undefined);}}/>}
               </div>
               <p className="provider-detail">{connectionLabel(provider)}</p><p className="provider-detail">{info?.detail ?? '尚未检查本机可用性与认证方式。'}</p>
               {(provider==='codex'||provider==='dsh'||provider==='claude'&&settings.claudeAuthMode!=='api')&&<ProviderLogin provider={provider} available={snapshot.backendReady} invoke={invoke} notify={notify} beforeLogin={saveConfiguration}/>}
@@ -178,7 +177,7 @@ export function SettingsModal({ snapshot, invoke, onClose, notify, installs, onI
         {tab === 'permissions' && <PermissionSettings snapshot={snapshot} settings={settings} setSettings={setSettings} />}
         {tab === 'network' && <>
           <div className="settings-section-heading"><h3>使用当前网络出口</h3></div>
-          <p className="settings-description">默认沿用你已经开启的 TUN，独立 CLI 和本机客户端使用相同的网络环境。</p>
+          <p className="settings-description">请选择这台电脑实际可用的网络出口。系统代理与 TUN 是两种不同模式；仅开启系统代理时，请选择“使用显式代理”。</p>
           <label className={`network-option ${settings.networkMode === 'tun' ? 'selected' : ''}`}><input type="radio" checked={settings.networkMode === 'tun'} onChange={() => setSettings(previous => ({ ...previous, networkMode: 'tun' }))} /><span><strong>沿用系统 TUN</strong><small>无需另设代理地址。任务运行时请保持 TUN 开启。</small></span><Globe2 size={20} /></label>
           <label className={`network-option ${settings.networkMode === 'proxy' ? 'selected' : ''}`}><input type="radio" checked={settings.networkMode === 'proxy'} onChange={() => setSettings(previous => ({ ...previous, networkMode: 'proxy' }))} /><span><strong>使用显式代理</strong><small>工作台启动的成员程序都走这个代理。</small></span><Network size={20} /></label>
           {settings.networkMode === 'proxy' && <label className="field">代理地址<input value={settings.proxyUrl} onChange={event => setSettings(previous => ({ ...previous, proxyUrl: event.target.value }))} placeholder="http://127.0.0.1:7897" spellCheck={false} /></label>}
@@ -195,10 +194,12 @@ export function SettingsModal({ snapshot, invoke, onClose, notify, installs, onI
           <section className="settings-group" aria-label="外观与提醒"><h3>外观与提醒</h3>
             <div className="field">外观<div className="segmented wide" role="radiogroup" aria-label="外观">{([['system', '跟随系统'], ['light', '白天'], ['dark', '夜晚']] as const).map(([id, label]) => <button type="button" role="radio" aria-checked={theme === id} className={theme === id ? 'selected' : ''} key={id} onClick={() => onTheme(id)}><Palette size={13} />{label}</button>)}</div><small>只影响这台电脑上的显示，立即生效。</small></div>
             <label className="toggle-row"><span><strong>成员完成或需要你时通知我</strong><small>AIROOM 不在前台时，弹出系统通知并闪烁任务栏图标。只影响这台电脑，立即生效。</small></span><input type="checkbox" checked={notify_} onChange={event => toggleNotifications(event.target.checked)} /></label>
-            <label className="toggle-row"><span><strong>聊天室背景随时间变化</strong><small>同一间工作室，按早上、白天、傍晚、深夜变换光线。只影响这台电脑，立即生效。</small></span><input type="checkbox" checked={backdrop} onChange={event => { setBackdrop(event.target.checked); setRoomBackdropEnabled(event.target.checked); }} /></label>
+            <label className="toggle-row"><span><strong>聊天室背景随时间变化</strong><small>茶歇室和圆桌的背景按早上、白天、傍晚、深夜变换光线。只影响这台电脑，立即生效。</small></span><input type="checkbox" checked={backdrop} onChange={event => { setBackdrop(event.target.checked); setRoomBackdropEnabled(event.target.checked); }} /></label>
           </section>
           <section className="settings-group" aria-label="任务运行"><h3>任务运行</h3>
+            <FollowUpChoice/>
             <div className="settings-field-grid">
+              <label className="field">聊天等待新输出（秒）<input type="number" min="30" max="1800" value={replyIdleSeconds(settings.roomReplyIdleSeconds)} onChange={event=>setSettings(previous=>({...previous,roomReplyIdleSeconds:Number(event.target.value)}))}/><small>默认 300 秒，范围 30–1800 秒。收到正文、思考摘要或工具进度后重新计时，等待你回答时暂停；网络重连提示不延长等待。单个任务最长运行时间仍然有效。</small></label>
               <label className="field">同时执行的任务数量<input type="number" min="1" max="8" value={settings.maxParallel} onChange={event => setSettings(previous => ({ ...previous, maxParallel: Number(event.target.value) || 1 }))} /><small>并行任务会共用各成员账号的额度。</small></label>
               <label className="field">单个任务最长运行时间（分钟）<input type="number" min="1" max="1440" value={settings.maxRunMinutes ?? 30} onChange={event => setSettings(previous => ({ ...previous, maxRunMinutes: Math.min(1440, Math.max(1, Number(event.target.value) || 30)) }))} /><small>包括等待审批的时间。到期会请求停止，并核对执行状态。</small></label>
               <label className="field">停止等待时间（秒）<input type="number" min="1" max="60" value={settings.stopTimeoutMs / 1000} onChange={event => setSettings(previous => ({ ...previous, stopTimeoutMs: (Number(event.target.value) || 10) * 1000 }))} /><small>超时后工作台会停下这一轮并清理残留程序，结果标为待核对。</small></label>
@@ -220,7 +221,7 @@ export function SettingsModal({ snapshot, invoke, onClose, notify, installs, onI
         </>}
       </div>
     </div>
-    {tab === 'members' && editing ? <div className="modal-footer card-editor-footer" ref={setCardActions} /> : <div className="modal-footer"><span className="save-note"><LockKeyhole size={12} />人物卡和个人资料有各自的保存按钮</span><button className="button quiet" disabled={backupBusy} onClick={onClose}>取消</button><button className="button primary" disabled={busy || backupBusy || !snapshot.backendReady} onClick={() => void save()}>{busy ? <LoaderCircle size={14} className="spin" /> : <Check size={14} />}保存设置</button></div>}
+    {tab==='migrate'?<div className="modal-footer"><button className="button secondary" disabled={backupBusy} onClick={onClose}>关闭</button></div>:tab === 'members' && editing ? <div className="modal-footer card-editor-footer" ref={setCardActions} /> : <div className="modal-footer"><span className="save-note"><LockKeyhole size={12} />人物卡和个人资料有各自的保存按钮</span><button className="button quiet" disabled={backupBusy} onClick={onClose}>取消</button><button className="button primary" disabled={busy || backupBusy || !snapshot.backendReady} onClick={() => void save()}>{busy ? <LoaderCircle size={14} className="spin" /> : <Check size={14} />}保存设置</button></div>}
   </Modal>;
 }
 

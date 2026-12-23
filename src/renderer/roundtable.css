@@ -29,3 +29,23 @@
 .roundtable-room>.room>.room-top:empty{display:none}
 .roundtable-next-step { display:inline-flex;align-items:center;gap:8px; }
 .roundtable-next-step small { color:var(--ink-3);font-size:var(--fs-sm); }
+
+.roundtable-room {position:relative;isolation:isolate}
+.roundtable-room .meeting-light {background-position:center 54%;transition:filter 2.4s ease}
+.room-backdrop[data-period=morning] .meeting-light {filter:brightness(1.07) saturate(.85)}
+.room-backdrop[data-period=evening] .meeting-light {filter:sepia(.28) saturate(1.32) brightness(.9)}
+.room-backdrop[data-period=night] .meeting-light {background-color:#707aaf;background-blend-mode:multiply;filter:saturate(.77)}
+.roundtable-room:has(.meeting-light) .roundtable-empty {
+  flex:0 1 auto;max-width:min(450px,90%);padding:24px 28px;border-radius:24px;
+  background:color-mix(in srgb,var(--surface) 79%,transparent);
+  border:1px solid var(--line);backdrop-filter:blur(16px);box-shadow:0 8px 28px #17172910
+}
+.roundtable-empty .room-empty-team:empty{display:none}
+@media(prefers-reduced-motion:reduce){.roundtable-room .meeting-light{transition:none}}
+/* Place the invitation on the meeting-room whiteboard, above the table. */
+.roundtable-room:has(.meeting-light) .roundtable-empty {
+  margin-block:clamp(28px,9vh,110px) auto;
+  background:color-mix(in srgb,var(--surface) 48%,transparent);
+  padding:18px 24px;backdrop-filter:blur(11px)
+}
+@media(max-height:740px){.roundtable-room:has(.meeting-light) .roundtable-empty {margin-top:24px}}

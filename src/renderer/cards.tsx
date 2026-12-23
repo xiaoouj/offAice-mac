@@ -1,3 +1,4 @@
+import { PORTRAITS, isPortraitId } from '../shared/portraits';
 import { connectionLabel } from '../shared/executor-connection';
 import { requestedConfig } from '../shared/executor-config';
 import { ConfigurationHint, useProviderConfiguration } from './provider-configuration';
@@ -15,7 +16,7 @@ import { Modal } from './modals';
 import { memoryEntries } from '../shared/memory';
 import {CardVisibilityButton,DeleteMemberDialog} from './member-card-actions';
 
-const EXECUTORS: PermissionMember[] = ['claude', 'codex', 'dsh'];
+import {memberPrograms} from '../shared/connection-removal';
 const SWATCHES = ['#d9692f', '#7b6fd6', '#3c66d9', '#2b8a98', '#a35bdb', '#c2456b', '#3f8a5c', '#b8862b', '#5e6b7a'];
 const EFFORT_NAMES: Record<string, string> = { on: '开启', none: '关闭', off: '关闭', minimal: '极低', low: '低', medium: '中', high: '高', xhigh: '很高', max: '最高', ultra: '超高' };
 const DESKTOP_PERSONA: Partial<Record<PermissionMember, string>> = { codex: 'Codex 桌面端的 AGENTS.md', dsh: 'DSH 桌面端的 AGENTS.md（人设）', claude: 'Claude Code 的 CLAUDE.md' };
@@ -24,15 +25,15 @@ const DESKTOP_PERSONA: Partial<Record<PermissionMember, string>> = { codex: 'Cod
 export function MemberGallery({ snapshot, onEdit, onAdd }: { snapshot: Snapshot; onEdit: (id: string) => void; onAdd: () => void }) {
   const team = useTeam();
   return <div className="card-gallery">
-    {team.members.map(member => {
+    {team.cards.map(member => {
       const executor = snapshot.providers.find(item => item.id === member.executor);
-      const ready = runnable(executor);
+      const ready = !member.card.unlinked&&runnable(executor);
       return <button type="button" key={member.id} className={`char-card member-${member.id}`} onClick={() => onEdit(member.id)} aria-label={`编辑 ${member.name} 的人物卡`}>
         <Portrait member={member} className="char-card-portrait" />
         <span className="char-card-caption">
           <strong>{member.name}</strong>
           <small title={`${member.product}${member.builtIn ? '' : ' · 自定义成员'}`}>{member.product}{member.builtIn ? '' : ' · 自定义成员'}</small>
-          <em className={ready ? 'ready' : ''}>{member.card.cardHidden?'人物卡已隐藏 · ':''}{providerSummary(executor)}</em>
+          <em className={ready ? 'ready' : ''}>{member.card.cardHidden?'人物卡已隐藏 · ':''}{member.card.unlinked?'点此重新关联':providerSummary(executor)}</em>
         </span>
       </button>;
     })}
@@ -71,23 +72,24 @@ function FramePad({ label, className = '', disabled, onMove, onZoom, children }:
     }}>{children}</div>;
 }
 
-/** Edit one card. Built-in members keep their executor; new members choose one. */
+/** An unlinked card requires an explicit new binding before it can rejoin the team. */
 export function CardEditor({ snapshot, memberId, invoke, notify, onBack, onCancel = onBack, actionContainer, initialExecutor }: { snapshot: Snapshot; memberId: string | 'new'; invoke: Invoke; notify: Notify; onBack: () => void; /** Leaving without saving; defaults to onBack. */ onCancel?: () => void; actionContainer?: HTMLElement | null;initialExecutor?: PermissionMember }) {
   const team = useTeam();
   const existing = memberId === 'new' ? undefined : team.get(memberId);
-  const [draft, setDraft] = useState<MemberProfile>(() => existing ? { ...existing.card } : { id: '', executor: initialExecutor??'claude', name: '' });
+  const executors=memberPrograms(snapshot);
+  const [draft, setDraft] = useState<MemberProfile>(() => existing ? { ...existing.card } : { id: '', executor: initialExecutor??executors[0]??'claude', name: '' });
   const [busy, setBusy] = useState<'save' | 'image' | 'import' | 'delete' | null>(null);
   const [deleting,setDeleting]=useState(false);
   // A new member either brings a new AI program (configured here, over ACP) or reuses an existing executor.
-  const [source, setSource] = useState<'program' | 'existing'>(memberId === 'new'&&!initialExecutor ? 'program' : 'existing');
+  const [source, setSource] = useState<'program' | 'existing'>(!existing&&!initialExecutor ? 'program' : 'existing');
   const [program, setProgram] = useState<AcpDraft>(emptyAcpDraft);
   const connecting = !existing && source === 'program';
-  const executors = [...EXECUTORS, ...(snapshot.executors ?? []).map(item => item.id)];
+  const needsProgram = !connecting&&(draft.unlinked===true||!executors.includes(draft.executor));
   const preview: TeamMember = useMemo(() => buildTeam([{ ...draft, id: draft.id || 'draft', name: draft.name || '新成员', builtIn: existing?.builtIn }])[0], [draft, existing?.builtIn]);
   const set = (change: Partial<MemberProfile>) => setDraft(previous => ({ ...previous, ...change }));
   const executor = snapshot.providers.find(item => item.id === draft.executor);
   const inheritedModel = requestedConfig({}, draft, snapshot.settings, undefined, snapshot.executors?.find(item => item.id === draft.executor)).model;
-  const configuration = useProviderConfiguration(draft.executor, executor, inheritedModel, invoke);
+  const configuration = useProviderConfiguration(draft.executor, needsProgram?undefined:executor, inheritedModel, needsProgram?undefined:invoke);
   const { options, efforts } = configuration;
   const userName = snapshot.profile.name && snapshot.profile.name !== '你' ? snapshot.profile.name : '';
   const face = draft.face ?? preview.face;
@@ -134,13 +136,15 @@ export function CardEditor({ snapshot, memberId, invoke, notify, onBack, onCance
     } catch {} finally { setBusy(null); }
   }
   async function save() {
-    if (busy || !draft.name.trim() || !snapshot.backendReady) return;
+    if (busy || needsProgram || !draft.name.trim() || !snapshot.backendReady) return;
     setBusy('save');
     let created: AcpExecutor | undefined;
     try {
       if (connecting) created = await invoke<AcpExecutor>('executor.save', { executor: { ...program, name: program.name.trim() || draft.name.trim() } });
       const addingTemplate=!existing&&Boolean(draft.id&&draft.templateId===draft.id);
-      await invoke('team.save', { member: { ...draft, id: existing?.id??(addingTemplate?draft.id:undefined), ...(created ? { executor: created.id } : {}) },addTemplate:addingTemplate }, created ? `${draft.name} 已加入团队，正在检查 ${created.name} 的连接。` : `${draft.name || '成员'} 的人物卡已保存，下一轮对话生效。`);
+      await invoke('team.save', { member: { ...draft, templateId:draft.templateId??'', id: existing?.id??(addingTemplate?draft.id:undefined), ...(created ? { executor: created.id } : {}) },addTemplate:addingTemplate,reconnect:!!existing?.card.unlinked }, created ? `${draft.name} 已加入团队，正在检查 ${created.name} 的连接。` : `${draft.name || '成员'} 的人物卡已保存，下一轮对话生效。`);
+      if(!created&&!snapshot.providers.some(p=>p.id===draft.executor))
+        void invoke('provider.probe',{provider:draft.executor}).catch(()=>{});
       onBack();
     } catch {
       // Do not leave a connection behind for a member that was not created.
@@ -149,11 +153,11 @@ export function CardEditor({ snapshot, memberId, invoke, notify, onBack, onCance
   }
 
   const actions = <div className="card-editor-actions">
-    {existing?.builtIn && <button type="button" className="button quiet" disabled={Boolean(busy)} onClick={() => void reset()}><RotateCcw size={14} />恢复默认资料</button>}
+    {existing?.builtIn && !existing.card.unlinked && <button type="button" className="button quiet" disabled={Boolean(busy)} onClick={() => void reset()}><RotateCcw size={14} />恢复默认资料</button>}
     {existing && <button type="button" className="button quiet danger" disabled={Boolean(busy)||!snapshot.backendReady} onClick={() => setDeleting(true)}><Trash2 size={14} />删除人物卡</button>}
     <span className="spacer" />
     <button type="button" className="button quiet" disabled={busy === 'save'} onClick={onCancel}>取消</button>
-    <button type="button" className="button primary" disabled={!draft.name.trim() || (connecting && !program.command.trim()) || Boolean(busy) || !snapshot.backendReady} onClick={() => void save()}>{busy === 'save' ? <LoaderCircle size={14} className="spin" /> : <Save size={14} />}保存人物卡</button>
+    <button type="button" className="button primary" disabled={needsProgram || !draft.name.trim() || (connecting && !program.command.trim()) || Boolean(busy) || !snapshot.backendReady} onClick={() => void save()}>{busy === 'save' ? <LoaderCircle size={14} className="spin" /> : <Save size={14} />}保存人物卡</button>
   </div>;
   async function reset() {
     if (!existing?.builtIn || !window.confirm(`把 ${existing.name} 恢复成默认资料？人设、记忆和上传的图片都会清除。`)) return;
@@ -164,7 +168,7 @@ export function CardEditor({ snapshot, memberId, invoke, notify, onBack, onCance
     <div className="card-editor-head">
       <button type="button" className="button small quiet" onClick={onCancel}><ArrowLeft size={14} />返回团队</button>
       <h3>{existing ? `${existing.name} 的人物卡` : '添加新成员'}</h3>
-      {existing&&<CardVisibilityButton member={existing.card} invoke={invoke} disabled={Boolean(busy)||!snapshot.backendReady}/>}
+      {existing&&!existing.card.unlinked&&<CardVisibilityButton member={existing.card} invoke={invoke} disabled={Boolean(busy)||!snapshot.backendReady}/>}
     </div>
     <div className="card-editor-body">
       <aside className={`card-preview member-${preview.id}`}>
@@ -173,7 +177,7 @@ export function CardEditor({ snapshot, memberId, invoke, notify, onBack, onCance
         {preview.art && <div className="frame-caption"><small>立绘 {Math.round(portraitScale * 100)}%</small>{(draft.portraitScale !== undefined || draft.portraitOffset) && <button type="button" className="link-button" onClick={() => set({ portraitScale: undefined, portraitOffset: undefined })}>立绘恢复默认</button>}</div>}
         <div className="card-preview-avatar">
           {framingAvatar ? <FramePad label="调整头像" className="avatar-pad" disabled={Boolean(busy)} onMove={moveAvatar} onZoom={zoomAvatar}><Avatar member={preview} size={92} /></FramePad> : <Avatar member={preview} size={92} />}
-          <span><strong>{preview.name}</strong><small>{connecting ? program.name.trim() || '新的 AI 程序' : PROVIDER_NAMES[draft.executor]}</small>
+          <span><strong>{preview.name}</strong><small>{connecting ? program.name.trim() || '新的 AI 程序' : needsProgram?'待关联':PROVIDER_NAMES[draft.executor]}</small>
             {framingAvatar && <small>头像 {round(avatarZoom).toFixed(1)}×</small>}
             {framingAvatar && (draft.avatar ? draft.avatarFace : draft.face) && <button type="button" className="link-button" onClick={() => set(draft.avatar ? { avatarFace: undefined } : { face: undefined })}>头像恢复默认</button>}</span>
         </div>
@@ -181,11 +185,26 @@ export function CardEditor({ snapshot, memberId, invoke, notify, onBack, onCance
         <small className="card-preview-note">{preview.art || draft.avatar ? '在立绘和头像上拖动调整位置，滚轮缩放（也可以用方向键和 +/-）。' : '上传立绘或头像后可以在这里调整。'}调整后点击底部“保存人物卡”。</small>
       </aside>
       <div className="card-fields">
-        {!existing&&<label className="field">人物形象模板<select aria-label="人物形象模板" value={draft.templateId??''} onChange={event=>{const template=BUILTIN_MEMBERS.find(item=>item.id===event.target.value);set({id:template&&!snapshot.members.some(item=>item.id===template.id)&&!snapshot.removedMembers?.some(item=>item.id===template.id)?template.id:'',templateId:template?.id as MemberProfile['templateId'],name:template?.name??draft.name,color:template?.color??draft.color,motto:template?.motto??draft.motto});}}><option value="">自定义人物</option>{BUILTIN_MEMBERS.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select><small>仅填入形象和名称，执行端由你选择。</small></label>}
+        <label className="field">人物形象模板
+          <select aria-label="人物形象模板" value={draft.templateId??(draft.builtIn?draft.id:'')} onChange={event=>{
+            const id=event.target.value;
+            const resetFrame={face:undefined,portraitOffset:undefined,portraitScale:undefined};
+            if(!isPortraitId(id)){set({id:existing?.id??'',templateId:undefined,...resetFrame});return;}
+            const preset=PORTRAITS[id];
+            const available=BUILTIN_MEMBERS.some(m=>m.id===id)&&![...team.cards,...(snapshot.removedMembers??[])].some(m=>m.id===id);
+            const details=existing?{}:{id:available?id:'',name:preset.name,color:preset.color,motto:'motto' in preset?preset.motto:''};
+            set({...details,...resetFrame,templateId:id});
+          }}>
+            {!draft.builtIn&&<option value="">自定义人物</option>}
+            {Object.entries(PORTRAITS).map(([id,t])=><option key={id} value={id}>{t.name}</option>)}
+          </select>
+          <small>{draft.portrait?'已上传的立绘优先显示，移除后可见模板。':existing?'更换形象会重置取景，保留姓名、连接和记忆。':'人物形象和执行端分开选择。'}</small>
+        </label>
         <div className="card-field-row">
           <label className="field">名字<input value={draft.name} maxLength={40} onChange={event => set({ name: event.target.value })} placeholder="例如：小雪" /></label>
-          {existing ? <label className="field">使用的程序<select aria-label="使用的程序" value={draft.executor} onChange={event=>set({executor:event.target.value as PermissionMember,model:undefined,effort:undefined})}>{executors.map(id=><option key={id} value={id}>{PROVIDER_NAMES[id]} · {connectionLabel(id,snapshot.executors?.find(item=>item.id===id))}</option>)}</select>
-              <small>更换后新会话使用所选程序；已有会话保留原执行端和记录。</small></label>
+          {existing ? <label className="field">使用的程序<select aria-label="使用的程序" value={needsProgram?'':draft.executor} onChange={event=>set({executor:event.target.value as PermissionMember,unlinked:false,model:undefined,effort:undefined})}>
+              {needsProgram&&<option disabled value="">请选择新的连接</option>}{executors.map(id=><option key={id} value={id}>{PROVIDER_NAMES[id]} · {connectionLabel(id,snapshot.executors?.find(item=>item.id===id))}</option>)}</select>
+              <small>{needsProgram?'选择程序后保存即可重新关联。也可先到「连接与版本」添加连接。':'新话题使用所选程序，旧话题保留原记录。'}</small></label>
             : <div className="field">使用的程序<div className="segmented" role="radiogroup" aria-label="程序来源">
                 <button type="button" role="radio" aria-checked={source === 'program'} className={source === 'program' ? 'selected' : ''} onClick={() => setSource('program')}>接入新的 AI 程序</button>
                 <button type="button" role="radio" aria-checked={source === 'existing'} className={source === 'existing' ? 'selected' : ''} onClick={() => setSource('existing')}>沿用已有的程序</button></div>
@@ -210,15 +229,15 @@ export function CardEditor({ snapshot, memberId, invoke, notify, onBack, onCance
         <div className="field">代表色<div className="swatches">{SWATCHES.map(color => <button type="button" key={color} className={`swatch ${preview.color === color ? 'selected' : ''}`} style={{ background: color }} aria-label={`代表色 ${color}`} onClick={() => set({ color })} />)}<input type="color" value={preview.color} onChange={event => set({ color: event.target.value })} aria-label="自定义代表色" /></div></div>
         <label className="field">人设与说话风格
           <textarea rows={6} maxLength={8000} value={draft.persona ?? ''} onChange={event => set({ persona: event.target.value })} placeholder={'例如：\n你是团队里的审稿人，性格沉稳，说话简洁。\n先指出最重要的问题，再给出修改建议。'} />
-          <span className="field-actions"><small>每轮对话都会作为系统设定交给成员。只影响身份、语气和称呼，不改变权限。</small>{!connecting && DESKTOP_PERSONA[draft.executor] && <button type="button" className="link-button" disabled={busy === 'import'} onClick={() => void importPersona()}><Download size={12} />从{DESKTOP_PERSONA[draft.executor]}导入</button>}</span>
+          <span className="field-actions"><small>每轮对话都会作为系统设定交给成员。只影响身份、语气和称呼，不改变权限。</small>{!needsProgram && !connecting && DESKTOP_PERSONA[draft.executor] && <button type="button" className="link-button" disabled={busy === 'import'} onClick={() => void importPersona()}><Download size={12} />从{DESKTOP_PERSONA[draft.executor]}导入</button>}</span>
         </label>
         <label className="field">发言积极度
           <select aria-label="发言积极度" value={draft.talkativeness ?? 'normal'} onChange={event => set({ talkativeness: event.target.value as MemberProfile['talkativeness'] })}><option value="quiet">安静</option><option value="normal">适中</option><option value="chatty">话多</option></select>
           <small>影响自由讨论中主动接话的机会。点名和直接提问优先，成员仍可选择沉默。</small>
         </label>
         <LifeEditor draft={draft} onChange={set} />
-        <MemoryEditor entries={memoryEntries(draft)} onChange={memories => set({ memories })} executor={connecting ? undefined : draft.executor} invoke={invoke} />
-        <div className="card-field-row">
+        <MemoryEditor entries={memoryEntries(draft)} onChange={memories => set({ memories })} executor={connecting||needsProgram ? undefined : draft.executor} invoke={invoke} />
+        {!needsProgram&&<div className="card-field-row">
           <label className="field">这位成员默认的模型
             {options.length ? <select disabled={!configuration.modelConfigurable} value={draft.model ?? ''} onChange={event => set({ model: event.target.value || undefined })}><option value="">跟随程序设置</option>{options.map(option => <option key={option.id} value={option.id}>{option.label}{option.isDefault ? ' · 默认' : ''}</option>)}</select>
               : <input disabled={!configuration.modelConfigurable} value={draft.model ?? ''} onChange={event => set({ model: event.target.value || undefined })} placeholder="留空则跟随这个程序的设置" spellCheck={false} />}
@@ -227,7 +246,7 @@ export function CardEditor({ snapshot, memberId, invoke, notify, onBack, onCance
           <label className="field">思考程度
             <select disabled={configuration.checking} value={draft.effort ?? ''} onChange={event => set({ effort: event.target.value || undefined })}><option value="">跟随程序设置</option>{[...efforts, ...(draft.effort && !efforts.includes(draft.effort) ? [draft.effort] : [])].map(value => <option key={value} value={value}>{EFFORT_NAMES[value] ?? value}（{value}）{!efforts.includes(value) ? '（需重新核对）' : ''}</option>)}</select>
           </label>
-        </div>
+        </div>}
       </div>
     </div>
     {actionContainer ? createPortal(actions, actionContainer) : actions}

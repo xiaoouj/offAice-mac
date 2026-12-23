@@ -1,3 +1,4 @@
+import {R1Board} from "./r1";
 import { formatCorrectionSummary } from "./format-corrections";
 import { executeRun, type RunExecutionActive } from './run-execution';
 import {logoutProvider} from './provider-logout';
@@ -107,12 +108,14 @@ import {
   rememberExecutors,
 } from "../shared/defaults";
 import { AcpAdapter } from "./adapters/acp";
+import { replyIdleSeconds } from '../shared/reply-timeout';
 import { ZcodeAdapter } from "./adapters/zcode";
 import type { CatalogLoginState } from "../shared/executor-catalog";
 import { Store } from "./store";
 import { RoomDiscussionController } from "./room-discussion";
 import { RoomContexts } from "./room-contexts";
 import type { RoomId } from "../shared/types";
+import {withoutConnection,type ConnectionChoice} from '../shared/connection-removal';
 import { buildEnvironment, redact, registerSecret } from "./security";
 import {
   MEMBER_PACKAGES,
@@ -370,6 +373,7 @@ export class Engine {
   private backups: EngineBackups;
   private projectFlow: ProjectFlowController;
   private memberWorkspaces: MemberWorkspaces;
+  private board:R1Board;
   private roundtables: Roundtables;
   /** Publish accumulated changes once per event-loop turn; facts are still persisted immediately. */
   private snapshotTimer?: NodeJS.Immediate;
@@ -445,6 +449,7 @@ export class Engine {
         this.store.put("settings_backups", "before-automatic-work", saved);
       this.settings = automaticWorkSettings(this.settings);
     }
+    this.settings.roomReplyIdleSeconds = replyIdleSeconds(this.settings.roomReplyIdleSeconds);
     this.settings.maxRunMinutes = bounded(
       this.settings.maxRunMinutes,
       1,
@@ -697,31 +702,10 @@ export class Engine {
     this.memberWorkspaces = new MemberWorkspaces(this.store, {
       createSession: (projectId, member, title, write) =>
         this.createSession(projectId, member.executor, title, write, member.id),
-      send: (sessionId, text, attachments) =>
-        this.send(sessionId, text, "message", undefined, attachments),
-      reply: (roomId, member, prompt, attachments, onRun, shouldStart) =>
-        this.rooms.run(roomId, async () => {
-          const session = await this.loungeSession(member, "room-mention");
-          if (!this.alive || !shouldStart())
-            return { text: "", status: "stopped" };
-          this.roomStartChecks.set(session.id, shouldStart);
-          try {
-            const sent = (await this.send(
-              session.id,
-              prompt,
-              "message",
-              undefined,
-              attachments,
-            )) as { runId: string };
-            onRun(sent.runId);
-            if (!shouldStart()) await this.stopRun(sent.runId);
-            const result = await this.waitForReply(sent.runId, session.id);
-            return { ...result, status: result.status ?? "failed" };
-          } finally {
-            if (this.roomStartChecks.get(session.id) === shouldStart)
-              this.roomStartChecks.delete(session.id);
-          }
-        }),
+      send: (sessionId, text, attachments, intent) =>
+        this.send(sessionId, text, intent, undefined, attachments),
+      reply: (roomId,member,prompt,attachments,onRun,shouldStart) =>
+        this.singleReply(roomId,member,prompt,attachments,onRun,shouldStart),
       stop: (runId) => this.stopRun(runId),
       removeSession: (sessionId) => this.deleteSession(sessionId, false),
       resetSession: async (sessionId) => {
@@ -743,6 +727,37 @@ export class Engine {
         void task.finally(() => this.flowTasks.delete(task as Promise<void>));
       },
     });
+    this.board = new R1Board(this.store,this.memberWorkspaces,{
+      call:(member,prompt,onRun,valid)=>this.singleReply("global",member,prompt,[],onRun,valid,true),
+      stop:id=>this.stopRun(id),
+      changed:()=>this.broadcast(),
+      track:task=>{this.flowTasks.add(task);void task.finally(()=>this.flowTasks.delete(task));}
+    });
+  }
+  private singleReply(roomId:RoomId,member:MemberProfile,prompt:string,attachments:import("../shared/types").Attachment[],onRun:(id:string)=>void,shouldStart:()=>boolean,fresh=false){
+    return this.rooms.run(roomId, async () => {
+          if(!this.alive || this.maintenance || !shouldStart()) return {text:"",status:"stopped"};
+          const session = await this.loungeSession(member, "room-mention", fresh);
+          if (!this.alive || !shouldStart())
+            return { text: "", status: "stopped" };
+          this.roomStartChecks.set(session.id, shouldStart);
+          try {
+            const sent = (await this.send(
+              session.id,
+              prompt,
+              "message",
+              undefined,
+              attachments,
+            )) as { runId: string };
+            onRun(sent.runId);
+            if (!shouldStart()) await this.stopRun(sent.runId);
+            const result = await this.waitForReply(sent.runId, session.id);
+            return { ...result, status: result.status ?? "failed" };
+          } finally {
+            if (this.roomStartChecks.get(session.id) === shouldStart)
+              this.roomStartChecks.delete(session.id);
+          }
+        });
   }
   private createRoomDiscussion(roomId: RoomId, store: Store) {
     return new RoomDiscussionController(store, {
@@ -1734,6 +1749,7 @@ export class Engine {
     throw new Error("成员无效");
   }
   private externalAdapter(executor: AcpExecutor) {
+    if(executor.api)return new ApiAdapter(this.withSecrets(executor),this.store.dataDirectory);
     return executor.catalogId &&
       catalogEntry(executor.catalogId).adapter === "zcode"
       ? new ZcodeAdapter(this.withSecrets(executor))
@@ -1755,18 +1771,77 @@ export class Engine {
         this.store.get<Session>("sessions", key)?.provider === provider,
     );
   }
-  private removeExecutor(id: AcpExecutorId) {
-    this.cancelProbeRetry(id);
-    this.probeRevisions.set(id, (this.probeRevisions.get(id) ?? 0) + 1);
-    this.store.delete("executors", id);
-    this.store.delete("providers", id);
-    const permissions = { ...this.settings.permissions }, models = { ...this.settings.models }, efforts = { ...this.settings.efforts };
-    delete permissions[id]; delete models[id]; delete efforts[id];
-    this.settings = { ...this.settings, permissions, models, efforts };
-    this.store.put("settings", "main", this.settings);
-    this.acpSecrets.delete(id);
-    this.providers = this.providers.filter((info) => info.id !== id);
-    rememberExecutors(this.store.executors());
+  // Keep a session's original model for history. Project overrides belong to
+  // the old binding and must never reach a different service.
+  private changeMemberBinding(card:MemberProfile){
+    for(const session of this.store.list<Session>('sessions')){
+      if((session.memberId??session.provider)!==card.id||session.flowId)continue;
+      const config=this.runConfiguration(session);
+      this.store.put('sessions',session.id,{...session,model:session.model??config.model,effort:session.effort??config.effort});
+    }
+    for(const project of this.store.list<Project>('projects')){
+      if(!project.memberConfigs?.[card.id])continue;
+      const memberConfigs={...project.memberConfigs};delete memberConfigs[card.id];
+      this.store.put('projects',project.id,{...project,memberConfigs,memberConfigRevision:(project.memberConfigRevision??0)+1});
+    }
+    this.store.put('members',card.id,{...card,model:undefined,effort:undefined});
+  }
+
+  private async deleteConnection(id:ProviderId,choices?:ConnectionChoice[]){
+    if(id==='deepseek'||!this.executorIds().includes(id))throw Error('这个连接已不存在，请刷新。');
+    return this.memberOperation(id,async()=>{
+      this.removingExecutors.add(id);
+      try{
+        // Require an explicit choice for every affected card, including hidden
+        // ones. A stale dialog or a legacy caller may never unlink implicitly.
+        const check=()=>{
+          const users=this.store.members().filter(m=>m.executor===id);
+          const actions=choices??[];
+          if(!Array.isArray(actions)||actions.length!==users.length||
+             users.some(m=>actions.filter(c=>c?.memberId===m.id).length!==1))
+            throw Error(users.length?'请确认这些人物卡的处理方式：'+users.map(m=>m.name).join('、'):'人物关联已变化，请重新确认。');
+          const allowed=this.executorIds().filter(p=>p!=='deepseek'&&!this.removingExecutors.has(p));
+          if(actions.some(c=>c.executor!==null&&!allowed.includes(c.executor)))
+            throw Error('替换连接不可用，请重新选择。');
+          const affected=new Set(users.map(m=>m.id));
+          if(this.store.list<import('../shared/project-flow').ProjectFlow>('project_flows').some(flow=>
+              !['completed','cancelled'].includes(flow.status)&&flow.memberIds?.some(member=>affected.has(member))))
+            throw Error('关联成员还有未结束的项目流程，请先完成或取消该流程。');
+          for(const s of this.store.list<Session>('sessions')){
+            if(s.provider===id||affected.has(s.memberId??s.provider))this.requireIdle(s.id,'删除连接');
+          }
+          return users.map(m=>{
+            const target=actions.find(c=>c.memberId===m.id)!.executor;
+            return target===null?{...m,unlinked:true}:{...m,executor:target};
+          });
+        };
+        check();
+        await this.invalidateRuntimes(id);
+        const cards=check();
+        const next=withoutConnection(this.settings,id);
+        this.store.transaction(()=>{
+          for(const card of cards)this.changeMemberBinding(card);
+          if(isAcpId(id))this.store.delete('executors',id);
+          else this.store.put('removed_providers',id,{id,at:now()});
+          this.store.delete('providers',id);
+          this.store.put('settings','main',next);
+        });
+        this.settings=next;
+        this.cancelProbeRetry(id);
+        this.probeRevisions.set(id,(this.probeRevisions.get(id)??0)+1);
+        this.providers=this.providers.filter(info=>info.id!==id);
+        if(isAcpId(id)){
+          this.acpSecrets.delete(id);
+          this.executorLoginStates.delete(id);
+          rememberExecutors(this.store.executors());
+        }
+        this.broadcast();
+        for(const program of new Set(cards.filter(c=>!c.unlinked).map(c=>c.executor))){
+          if(!this.providers.some(info=>info.id===program))void this.probe(program).catch(()=>{});
+        }
+        return {deleted:true};
+      }finally{this.removingExecutors.delete(id);}
+    });
   }
   private require<T>(entity: string, id: string): T {
     const value = this.store.get<T>(entity, id);
@@ -2588,8 +2663,9 @@ export class Engine {
   }
   async probe(provider?: ProviderId, automaticRetry = false) {
     if (!this.alive || this.maintenance) return this.providers;
-    if (provider && this.store.get('removed_providers',provider)) throw new Error('这个执行端连接已删除，请先重新添加连接。');
-    const empty=!this.store.members().length&&!this.store.executors().length&&!Object.values(this.settings.paths).some(Boolean)&&!this.key;
+    if (provider && (this.store.get('removed_providers',provider)||this.removingExecutors.has(provider)||
+       (isAcpId(provider)&&!this.store.get('executors',provider)))) throw new Error('这个执行端连接已删除，请先重新添加连接。');
+    const empty=!this.store.profiles().length&&!this.store.executors().length&&!Object.values(this.settings.paths).some(Boolean)&&!this.key;
     await Promise.all(
       (provider ? [provider] : empty?[]:this.executorIds()).map(async (id) => {
         this.cancelProbeRetry(id);
@@ -2801,6 +2877,7 @@ export class Engine {
       ].includes(method)
     )
       throw new Error("正在备份或恢复资料，请等完成后再操作。");
+    if(method.startsWith("r1.")) return this.board.invoke(method,params);
     // Called without await so each handler runs synchronously up to its first await, exactly like one switch.
     switch (INVOKE_DOMAINS[method.split(".")[0]]) {
       case "rooms":
@@ -2839,10 +2916,12 @@ export class Engine {
           String(params.memberId),
           params,
         );
+      case "desk.prepare":
+        return this.memberWorkspaces.prepareTopic(String(params.memberId),params);
       case "desk.topic":
         return this.memberWorkspaces.newTopic(
           this.memberWorkspaces.ensureMember(String(params.memberId)),
-          params,
+          params, true,
         );
       case "report.open":
         return this.memberWorkspaces.get(
@@ -3247,7 +3326,7 @@ export class Engine {
         return this.stopMember(params);
       case "team.save": {
         // A card keeps its identity; changing its executor only affects new contexts.
-        const members = this.store.members();
+        const members = this.store.profiles();
         const given = params.member ?? {};
         const existing = given.id
           ? members.find((member) => member.id === given.id)
@@ -3261,6 +3340,8 @@ export class Engine {
           existing,
           existing ? undefined : `m-${randomUUID().slice(0, 8)}`,
         );
+        if(existing?.unlinked&&params.reconnect!==true)throw new Error('这张卡已解除关联，请重新选择程序后保存。');
+        if(existing&&this.removingExecutors.has(existing.executor))throw new Error('原连接正在删除，请稍后再保存人物。');
         if(this.store.get('removed_providers',card.executor))throw new Error('这个执行端连接已删除，请先在连接与版本中重新添加。');
         if(this.removingExecutors.has(card.executor))throw new Error('该执行端正在删除连接，请完成后再保存人物。');
         if (
@@ -3280,19 +3361,14 @@ export class Engine {
             (this.store.get<Session>("sessions", key)?.memberId ??
               this.store.get<Session>("sessions", key)?.provider) === card.id,
         );
+        const current=existing&&this.store.get<MemberProfile>('members',existing.id);
+        if(this.removingExecutors.has(card.executor)||this.store.get('removed_providers',card.executor)||
+           (isAcpId(card.executor)&&!this.store.get('executors',card.executor))||
+           (existing&&(!current||current.executor!==existing.executor||current.unlinked!==existing.unlinked||this.removingExecutors.has(existing.executor))))
+          throw new Error('人物或连接已变化，请刷新后再保存。');
         if(existing&&card.executor!==existing.executor){
-          if(this.active.size||this.store.members().find(member=>member.id===card.id)?.executor!==existing.executor)throw new Error('成员任务或绑定已变化，请停止任务并刷新后重试。');
-          this.store.transaction(()=>{
-            for(const session of this.store.list<Session>('sessions').filter(session=>(session.memberId??session.provider)===card.id&&!session.flowId)){
-              const config=this.runConfiguration(session);
-              this.store.put('sessions',session.id,{...session,model:session.model??config.model,effort:session.effort??config.effort});
-            }
-            for(const project of this.store.list<Project>('projects').filter(project=>project.memberConfigs?.[card.id])){
-              const memberConfigs={...project.memberConfigs};delete memberConfigs[card.id];
-              this.store.put('projects',project.id,{...project,memberConfigs,memberConfigRevision:(project.memberConfigRevision??0)+1});
-            }
-            this.store.put('members',card.id,card);
-          });
+          if(this.active.size)throw new Error('成员任务或绑定已变化，请停止任务并刷新后重试。');
+          this.store.transaction(()=>this.changeMemberBinding(card));
         }else this.store.put('members',card.id,card);
         this.memberWorkspaces.folder(card.id,true);this.memberWorkspaces.ensureMember(card.id);
         this.broadcast();
@@ -3305,6 +3381,7 @@ export class Engine {
           : undefined;
         if (given.id && !existing)
           throw new Error("这个外接程序不存在，请刷新工作台");
+        if(given.id&&this.removingExecutors.has(String(given.id)))throw new Error('此连接正在删除。');
         if (given.id && this.acpLogins.has(String(given.id)))
           throw new Error("请完成或取消登录后再修改连接。");
         if (!existing && this.store.executors().length >= 12)
@@ -3343,7 +3420,7 @@ export class Engine {
         executor.secretKeys = Object.keys(secrets).sort();
         this.acpSecrets.set(executor.id, secrets);
         this.store.put("executors", executor.id, executor);
-        this.settings = { ...this.settings, permissions: { ...this.settings.permissions, [executor.id]: executor.permissions } };
+        this.settings = { ...this.settings, permissions: { ...this.settings.permissions, [executor.id]: executor.permissions },...(executor.api?{models:{...this.settings.models,[executor.id]:executor.model}}:{}) };
         this.store.put("settings", "main", this.settings);
         rememberExecutors(this.store.executors());
         await this.invalidateRuntimes(executor.id);
@@ -3361,44 +3438,8 @@ export class Engine {
         this.broadcast();
         return { restored:true };
       }
-      case "executor.delete": {
-        const id = String(params.id);
-        const builtin=['codex','claude','dsh'].includes(id);
-        if (!builtin && (!isAcpId(id) || !this.store.get("executors", id)))
-          throw new Error("这个执行端不存在");
-        return this.memberOperation(id, async () => {
-        this.removingExecutors.add(id);
-        try {
-        if (this.acpLogins.has(id))
-          throw new Error("请完成或取消登录后再删除连接。");
-        const users = this.store
-          .members()
-          .filter((member) => member.executor === id);
-        if (users.length)
-          throw new Error(
-            `还有成员在使用它：${users.map((member) => member.name).join("、")}`,
-          );
-        for (const session of this.store
-          .list<Session>("sessions")
-          .filter((item) => item.provider === id))
-          this.requireIdle(session.id, "删除外接程序");
-        await this.invalidateRuntimes(id as ProviderId);
-        if (builtin) {
-          const provider=id as ProviderId,paths={...this.settings.paths};
-          delete paths[provider];
-          this.settings={...this.settings,paths};
-          this.store.put('settings','main',this.settings);
-          this.cancelProbeRetry(provider);
-          this.probeRevisions.set(provider,(this.probeRevisions.get(provider)??0)+1);
-          this.store.put('removed_providers',provider,{id:provider,at:now()});
-          this.store.delete('providers',provider);
-          this.providers=this.providers.filter(info=>info.id!==provider);
-        } else this.removeExecutor(id as AcpExecutorId);
-        this.broadcast();
-        return { deleted: true };
-        } finally { this.removingExecutors.delete(id); }
-        });
-      }
+      case "executor.delete":
+        return this.deleteConnection(String(params.id) as ProviderId,params.bindings);
       case "executor.authenticate": {
         const executor = this.require<AcpExecutor>(
           "executors",
@@ -3409,6 +3450,7 @@ export class Engine {
         if (this.acpLogins.has(executor.id))
           throw new Error("登录正在进行，请在已打开的页面里完成");
         const adapter = this.externalAdapter(executor);
+        if(adapter instanceof ApiAdapter)throw new Error('API 连接请在连接设置中保存 API Key，无需浏览器登录。');
         this.acpLogins.add(executor.id);
         this.executorLoginAdapters.set(executor.id, adapter);
         this.executorLoginStates.set(executor.id, {
@@ -3498,7 +3540,7 @@ export class Engine {
       }
       case "team.delete": {
         const member = this.store
-          .members()
+          .profiles()
           .find((item) => item.id === String(params.id));
         if (!member) throw new Error("这位成员不存在");
         if (params.folderChoice !== undefined && params.folderChoice !== "keep")
@@ -4202,6 +4244,7 @@ export class Engine {
           next.maxParallel > 8
         )
           throw new Error("同时运行数量应为 1–8");
+        next.roomReplyIdleSeconds = replyIdleSeconds(next.roomReplyIdleSeconds);
         next.maxRunMinutes = bounded(
           next.maxRunMinutes,
           1,
@@ -4215,7 +4258,7 @@ export class Engine {
           DEFAULT_SETTINGS.deepseekMaxRequests,
         );
         next.permissions = normalizePermissions(next.permissions);
-        next.memberPermissions = normalizeMemberPermissions(next.memberPermissions, new Set(this.store.members().map(member => member.id)));
+        next.memberPermissions = normalizeMemberPermissions(next.memberPermissions, new Set(this.store.profiles().map(member => member.id)));
         if (typeof next.defaultAutoApprove !== "boolean")
           throw new Error("新工作会话自动批准设置无效");
         next.stopTimeoutMs = Math.max(
@@ -4344,6 +4387,10 @@ export class Engine {
     return this.backups.create(reason);
   }
   private assertSessionUsable(session: Session) {
+    if(this.store.get<MemberProfile>('members',session.memberId??session.provider)?.unlinked)
+      throw new Error('原人物卡已解除关联，请到团队成员里重新选择程序。');
+    if(isAcpId(session.provider)&&!this.store.get('executors',session.provider))
+      throw new Error('原连接已删除，历史记录会保留，请新开话题。');
     if (
       (session.memberId &&
         !this.store.members().some((m) => m.id === session.memberId)) ||
@@ -4539,6 +4586,10 @@ export class Engine {
         if (value) next[field] = value;
         else delete next[field];
       }
+    if (params.model !== undefined || params.effort !== undefined || params.useModelEffort !== undefined) {
+      if (next.model && !next.effort && params.useModelEffort === true) next.useModelEffort = true;
+      else delete next.useModelEffort;
+    }
     this.store.put("sessions", session.id, next);
     if(params.title!==undefined){
       const link=this.store.get<{id:string}>('desk_session_links',session.id),thread=link&&this.store.get<RoomThread>('room_threads',link.id);
@@ -4809,10 +4860,11 @@ export class Engine {
   private async loungeSession(
     member: MemberProfile,
     purpose?: "room-hand" | "room-image" | "room-minutes" | "room-mention",
+    freshSession=false,
   ) {
     const project = await this.ensureLounge();
     const threadId = this.roomStore.currentRoomThread().id;
-    const existing = this.roomSessions().find(
+    const existing = freshSession ? undefined : this.roomSessions().find(
       (session) =>
         (session.roomThreadId ?? threadId) === threadId &&
         session.purpose === purpose &&
@@ -6001,7 +6053,7 @@ export class Engine {
   private roomExport(threadId: string) {
     const thread = this.roomThread(threadId),
       messages = this.roomStore.allRoomMessages(threadId),
-      team = [...this.store.members(), ...this.store.historicalMembers()];
+      team = [...this.store.profiles(), ...this.store.historicalMembers()];
     const name = (id: string) =>
       id === "user"
         ? this.store.profile().name
@@ -6099,6 +6151,7 @@ export class Engine {
       ? this.store.members().find((item) => item.id === memberId)
       : undefined;
     if (memberId && !member) throw new Error("这位成员不存在，请刷新工作台");
+    if(!memberId&&this.store.get<MemberProfile>('members',provider)?.unlinked)throw new Error('请先为人物卡重新关联程序。');
     if (!memberId && this.store.get("removed_members", provider))
       throw new Error("这张人物卡已删除，请选择现有成员或添加新人物卡");
     if (member) provider = member.executor;
@@ -6501,9 +6554,10 @@ export class Engine {
           fileScope: "workspace",
         },
       };
+    const manualHarness=isAcpId(run.provider)&&this.store.get<AcpExecutor>('executors',run.provider)?.api?.harness!=null;
     const ctx: AdapterContext = {
       run,
-      session,
+      session,manualHarness,
       conversation: project.kind === 'lounge' ? 'room' : !session.purpose && !session.flowId && !run.flowOperationId && this.store.get('desk_session_links',session.id) ? 'desk' : undefined,
       roomProjectDirectory: project.kind === "lounge" ? this.projectRoomDirectory(project.roomId) : undefined,
       settings: runSettings,
@@ -7287,3 +7341,4 @@ export class Engine {
     return this.closing;
   }
 }
+import { ApiAdapter } from './adapters/api';

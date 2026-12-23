@@ -1,6 +1,7 @@
 import type { AcpExecutor, AcpExecutorId, MemberPermissions, MemberProfile, PermissionMember, Settings, ProviderId, UserProfile } from './types';
 import { activeMemoryText, memoryEntries, normalizeMemories } from './memory';
 import { normalizeLife, relationLines } from './life';
+import { normalizeApiConnection } from './api-connection';
 export const PROVIDER_NAMES: Record<ProviderId,string> = { codex:'Codex', claude:'Claude', dsh:'DeepSeek Harness', deepseek:'DeepSeek API' };
 export const isAcpId = (id: unknown): id is AcpExecutorId => typeof id === 'string' && /^acp-[a-z0-9]{8,32}$/.test(id);
 /** Connected programs show their own name wherever a built-in executor's name would appear. */
@@ -30,6 +31,11 @@ export function normalizeExecutor(value: unknown, existing?: AcpExecutor, newId?
   const text = (input: unknown, max: number) => typeof input === 'string' ? input.trim().slice(0, max) : '';
   const name = text(source.name, 40) || existing?.name || '';
   if (!name) throw new Error('请给这个 AI 程序起个名字');
+  if (source.api) {
+    if(existing && !existing.api)throw new Error('请新建 API 连接，保留原程序的连接和登录。');
+    const api=normalizeApiConnection(source.api);
+    return {id:existing?.id??newId!,name,api,command:'',args:[],env:{},permissions:{commands:api.harness&&api.harness!=='files'?'ask':'deny',fileScope:'workspace',network:true},model:text(source.model,200)||undefined,createdAt:existing?.createdAt??new Date().toISOString()};
+  }
   const command = text(source.command, 1024);
   if (!command) throw new Error('请填写程序路径');
   const args = (Array.isArray(source.args) ? source.args : typeof source.args === 'string' ? splitArgs(source.args) : []).map(item => String(item)).filter(Boolean).slice(0, 40).map(item => item.slice(0, 1024));
@@ -66,7 +72,7 @@ export const DEFAULT_SETTINGS: Settings = {
   networkMode:'tun', proxyUrl:'http://127.0.0.1:7897', npmRegistry:'official',nodeRuntime:'bundled',claudeAuthMode:'subscription',paths:{}, models:{}, efforts:{},
   deepseekEnabled:true, deepseekBaseUrl:'https://api.deepseek.com', dshProfile:'airoom',
   maxParallel:3, stopTimeoutMs:10000, defaultWriteMode:true, defaultAutoApprove:true,
-  maxRunMinutes:30, deepseekMaxRequests:12,
+  maxRunMinutes:30, deepseekMaxRequests:12, roomReplyIdleSeconds:300,
   // Personal, unattended work: normal-user full access, with task copies, logs and stop controls retained.
   permissions:{ codex:{commands:'auto',fileScope:'any',network:true}, claude:{commands:'auto',fileScope:'any',network:true}, dsh:{commands:'auto',fileScope:'any',network:true} }
 };
@@ -76,6 +82,7 @@ export function automaticWorkSettings(settings: Settings): Settings {
 }
 export const PERMISSION_MEMBERS: PermissionMember[] = ['codex','claude','dsh'];
 /** The team as it ships; a saved card with the same id overrides any field. */
+import { isPortraitId } from './portraits';
 export const BUILTIN_MEMBERS: MemberProfile[] = [
   { id:'claude', executor:'claude', name:'Claudia', motto:'翻开书，先把问题想清楚。', color:'#d9692f', builtIn:true },
   { id:'codex', executor:'codex', name:'Gptia', motto:'交给我，代码我来理顺。', color:'#7b6fd6', builtIn:true },
@@ -103,7 +110,7 @@ export function normalizeMember(value: unknown, existing?: MemberProfile, newId?
   const file = (input: unknown) => typeof input === 'string' && /^[a-f0-9-]{8,64}\.(png|jpe?g|webp|gif)$/i.test(input) ? input : undefined;
   return {
     id: existing?.id ?? builtIn?.id ?? newId ?? '', executor, name,
-    templateId: ['claude','codex','dsh'].includes(String(source.templateId)) ? source.templateId as 'claude'|'codex'|'dsh' : existing?.templateId,
+    templateId: isPortraitId(source.templateId) ? source.templateId : source.templateId === '' ? undefined : existing?.templateId,
     userTitle: bounded(source.userTitle, 40) || undefined, persona: bounded(source.persona, 8000) || undefined, ...memoryFields(source, existing), ...normalizeLife(source, existing?.id ?? builtIn?.id ?? newId ?? ''),
     talkativeness: source.talkativeness === 'quiet' || source.talkativeness === 'chatty' ? source.talkativeness : 'normal',
     motto: bounded(source.motto, 80) || undefined, color: typeof source.color === 'string' && /^#[0-9a-f]{6}$/i.test(source.color) ? source.color : undefined,
